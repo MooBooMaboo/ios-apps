@@ -34,7 +34,7 @@ echo "== converter"
 
 echo "== compile"
 OBJ=()
-for f in game player city render audio platform/ps5; do
+for f in game player city render audio hands platform/ps5; do
     o="$B/obj/$(basename "$f").o"
     "$CXX" -std=c++17 "${FL[@]}" -ffast-math -fno-exceptions -fno-rtti -Wall -DLF_MIRROR="${MIRROR:-0}" -c "$ROOT/src/$f.cpp" -o "$o"
     OBJ+=("$o")

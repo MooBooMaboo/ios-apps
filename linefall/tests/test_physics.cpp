@@ -55,6 +55,20 @@ int main() {
         float tw = 75 * 9.81f * (3 - 2 * cosf(th));
         CHECK("tension at the bottom", fabsf(maxT - tw) < .05f * tw, "%.0f N, theory %.0f", maxT, tw);
     }
+    { // Motion controls: hanging still, a real pull on the cable lifts the body.
+        City c = empty(); put(c, {-3, 100, -3}, {3, 104, 3});
+        Player p; p.tune.airControl = 0;
+        PlayerInput in = idle();
+        in.hand[1] = {0, .6f, 0};
+        p.reset({0, 60, 0});
+        in.fire[1] = true;
+        while (p.cable[1].state != Tether::Attached) { p.step(c, in); p.pos = {0, 60, 0}; p.vel = {}; }
+        for (int i = 0; i < 240 * 4; i++) p.step(c, in);
+        float y0 = p.pos.y, vmax = 0;
+        for (int i = 0; i < 72; i++) { in.hand[1].y = .6f - .6f * (i + 1) / 72; p.step(c, in); vmax = maxf(vmax, p.vel.y); }   // 60 cm in 0.3 s
+        for (int i = 0; i < 240 * 2; i++) p.step(c, in);
+        CHECK("pulling with your arm lifts you", vmax > 1.5f && p.pos.y - y0 > .5f, "%.1f m/s up, %.2f m higher", vmax, p.pos.y - y0);
+    }
     { // Reeling in while swinging adds energy, like pumping a real swing.
         City c = empty(); put(c, {-3, 100, -3}, {3, 104, 3});
         Player p; p.tune.dragSpread = 0; PlayerInput in = idle(); in.hand[1] = {0, 0, 0};

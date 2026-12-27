@@ -12,7 +12,8 @@ C++17, no engine, no assets: the city, the picture and every sound are generated
 | Physics, city, routes, HUD, audio | done, tested |
 | Stereo renderer (CPU, AVX2) | done, tested |
 | Desktop version (gamepad or mouse + keyboard) | done; starts and draws, not yet played by a person |
-| PS5 / PS VR2 app and helper | builds and packages; **not yet run on a console** |
+| Quest app: OpenXR, motion controls, GPU renderer | builds; runs on a simulated headset; **not yet run on a real Quest** |
+| PS5 / PS VR2 app and helper | built and packaged before the Quest work, not rebuilt since; **not yet run on a console** |
 
 ## Run
 
@@ -33,6 +34,46 @@ C++17, no engine, no assets: the city, the picture and every sound are generated
 | Options | R | back to the start |
 
 `F12` shows both eyes side by side.
+
+## Meta Quest
+
+For Quest 2, Pro, 3 and 3S, standalone, with both controllers tracked. Build on Linux x86-64; the
+script fetches the Android tools itself:
+
+    sudo apt install curl unzip zip openjdk-17-jre-headless
+    ./scripts/build-quest.sh                      # writes dist/linefall-quest.apk
+
+To install, turn on Developer Mode for the headset in the Meta Horizon phone app, connect it by USB,
+accept the prompt in the headset, then:
+
+    adb install -r dist/linefall-quest.apk        # it appears in the library under Unknown Sources
+    adb logcat -s LINEFALL                        # start-up steps, frame rate, GPU time, eye size
+
+An update installs over the old version only if both are signed with the same key; the script keeps
+its key in `build/deps/linefall.keystore`. Otherwise run `adb uninstall com.linefall.quest` first.
+
+| Controller | |
+| --- | --- |
+| Point, hold a trigger | fire that hand's cable and hang on; let go to release |
+| Pull with your arm | pulls you along the cable |
+| Grip | reel in |
+| Left stick | run, steer; push into a wall to run on it |
+| A / B | jump, wall jump / tuck and dive |
+| Right stick | snap turn; press to recentre |
+| X / Y | next route / comfort view |
+| Press left stick | back to the start |
+
+Each eye is drawn at 1.25 times the size the headset recommends, with 4x MSAA. The game measures
+GPU time and moves between 0.8 and 1.45 times to hold the frame rate.
+
+The gloves are generated at start-up: a distance field meshed with surface nets, skinned to 15 finger
+bones, with a turning cable drum and a launcher that swivels to where you point. Fingers follow the
+trigger, grip and touch sensors. The desktop and PS5 versions still draw the simpler box hands.
+
+To check it without a headset (needs `libgles-dev libegl-dev libopenxr-dev`, Mesa and Monado):
+
+    make build/gl_test && LIBGL_ALWAYS_SOFTWARE=1 ./build/gl_test build     # GPU picture against the CPU one
+    make build/quest_linux                       # then run it with monado-service; EYE=1680x1760 SHOT=<dir> FRAMES=60
 
 ## PS5 + PS VR2
 
@@ -82,8 +123,10 @@ Everything is a force on a 75 kg body at 240 steps a second; numbers are in `Tun
 
     src/player.*    physics          src/city.*     city, ray casts
     src/game.*      rules, hands, HUD, routes
-    src/render.*    renderer         src/audio.*    sound synthesis
-    src/platform/   desktop, headless (test bot), ps5
+    src/render.*    CPU renderer     src/audio.*    sound synthesis
+    src/gl/         GPU renderer     src/hands.*    glove and reel meshes, finger poses
+    src/platform/   desktop, headless (test bot), quest, ps5
+    quest/          Android manifest and icon
     helper/         the PS5 helper payload
-    scripts/        PS5 build
-    tests/          physics checks
+    scripts/        Quest and PS5 builds
+    tests/          physics and GPU renderer checks

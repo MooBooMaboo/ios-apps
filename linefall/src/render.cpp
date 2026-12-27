@@ -1,4 +1,5 @@
 #include "render.h"
+#include "look.h"
 #include <algorithm>
 #include <immintrin.h>
 #include <string.h>
@@ -55,13 +56,6 @@ static inline F pulse(F x, float a, float b, F w) {
 }
 
 // ---- look ------------------------------------------------------------------
-static const V3 kSun = norm({-.62f, .24f, -.75f});
-static const V3 kSunCol = {1.9f, 1.02f, .52f}, kAmb = {.20f, .27f, .40f};
-static const V3 kHorizon = {.62f, .36f, .30f}, kHorizonSun = {1.35f, .70f, .30f}, kZenith = {.035f, .075f, .17f};
-static const V3 kWalls[6] = {{.42f, .30f, .24f}, {.30f, .33f, .37f}, {.50f, .45f, .38f},
-                             {.20f, .25f, .30f}, {.36f, .22f, .19f}, {.24f, .36f, .37f}};
-static const V3 kFlats[6] = {{.5f, .5f, .5f}, {.30f, .31f, .33f}, {.38f, .28f, .22f},
-                             {.22f, .30f, .31f}, {.55f, .16f, .08f}, {1.0f, .72f, .40f}};
 static V3 srgb(uint32_t c) {
     float r = (c >> 16 & 255) / 255.f, g = (c >> 8 & 255) / 255.f, b = (c & 255) / 255.f;
     return {r * r, g * g, b * b};
@@ -194,7 +188,7 @@ static void boxQuads(const Box &b, V3 eye, Quad *out, int &n) {
         q.p[0] = {a.x, b.lo.y, a.z}; q.p[1] = {c.x, b.lo.y, c.z}; q.p[2] = {c.x, b.hi.y, c.z}; q.p[3] = {a.x, b.hi.y, a.z};
         float uv[4][2] = {{0, b.lo.y}, {width, b.lo.y}, {width, b.hi.y}, {0, b.hi.y}};
         memcpy(q.uv, uv, sizeof uv);
-        q.n = nn; q.mat = b.side; q.palette = b.palette; q.seed = b.seed + (uint32_t)(nn.x * 7 + nn.z * 13); q.rgb = kNoRgb;
+        q.n = nn; q.mat = b.side; q.palette = b.palette; q.seed = b.seed + (uint32_t)(int32_t)(nn.x * 7 + nn.z * 13); q.rgb = kNoRgb;
     };
     if (eye.x < b.lo.x) side({b.lo.x, 0, b.lo.z}, {b.lo.x, 0, b.hi.z}, {-1, 0, 0}, d);
     if (eye.x > b.hi.x) side({b.hi.x, 0, b.hi.z}, {b.hi.x, 0, b.lo.z}, {1, 0, 0}, d);

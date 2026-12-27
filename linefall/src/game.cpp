@@ -80,10 +80,10 @@ void Game::poseHands(float dt) {
     float hy = atan2f(-f.x, -f.z);
     for (int i = 0; i < 2; i++) {
         float side = i ? 1.f : -1.f;
-        if (ctl.handsTracked) {
+        if (ctl.tracked[i]) {
             hand[i] = head + rotate(rigQ(), ctl.handPos[i] - ctl.headPos);
             handQ[i] = rigQ() * ctl.handRot[i];
-            aimDir[i] = rotate(handQ[i], {0, 0, -1});
+            aimDir[i] = rotate(rigQ() * ctl.aimRot[i], {0, 0, -1});
             continue;
         }
         float pitch = asinf(clampf(f.y, -1, 1));
@@ -104,6 +104,25 @@ void Game::poseHands(float dt) {
         hand[i] = head + now;
         float y = atan2f(-dir.x, -dir.z);
         handQ[i] = yawPitch(y, asinf(clampf(dir.y, -1, 1)));
+    }
+}
+
+// What the drawn hand does: fingers, drum, launcher. Positions are those of this frame.
+void Game::poseFingers(float dt) {
+    for (int i = 0; i < 2; i++) {
+        const Tether &t = player.cable[i];
+        HandPose &h = pose[i];
+        h.pos = hand[i]; h.rot = handQ[i];
+        const bool out = t.state != Tether::Idle;
+        static const float rest[5] = {.20f, .22f, .32f, .38f, .42f}, fist[5] = {.80f, .92f, .95f, .96f, .96f};
+        for (int f = 0; f < 5; f++) {
+            float want = ctl.tracked[i] ? ctl.curl[i][f] : out ? fist[f] : rest[f];
+            h.curl[f] += (want - h.curl[f]) * (1 - expf(-dt * 24));
+        }
+        const V3 at = t.state == Tether::Attached ? t.last() : t.head;
+        V3 aim = out && len2(at - hand[i]) > .04f ? norm(at - hand[i]) : aimDir[i];
+        h.aim = norm(mix(len2(h.aim) > .5f ? h.aim : aim, aim, 1 - expf(-dt * 30)));
+        h.spin = out ? (t.length + t.fly) * 12 : h.spin;           // cable speed over the drum, slowed to stay readable
     }
 }
 
@@ -163,6 +182,7 @@ void Game::update(float dt, const Controls &c) {
         for (int i = 0; i < 2; i++) hand[i] = viewPos + newOff[i];
         respawns++;
     }
+    poseFingers(dt);
     float speed = len(player.vel), accel = fabsf(speed - lastSpeed) / maxf(dt, .001f);
     lastSpeed = speed;
     float want = comfort ? clampf((speed - 9) / 38, 0, .75f) + clampf(accel / 90, 0, .25f) : 0;
@@ -179,6 +199,16 @@ void Game::update(float dt, const Controls &c) {
     if (ev & EV_WALL) rumble[1] = maxf(rumble[1], .45f);
     float T = maxf(player.cable[0].tension, player.cable[1].tension);
     rumble[1] = maxf(rumble[1], clampf((T - 1500) / 6000, 0, .5f));
+    for (int i = 0; i < 2; i++) {
+        float &b = haptic[i];
+        b = maxf(0, b - dt * 5);
+        if (ev & (i ? EV_FIRE_R : EV_FIRE_L)) b = maxf(b, .45f);
+        if (ev & (i ? EV_LATCH_R : EV_LATCH_L)) b = 1;
+        if (ev & EV_LAND) b = maxf(b, clampf(player.impact / 16, .3f, 1));
+        if (ev & EV_WALL) b = maxf(b, .4f);
+        const Tether &t = player.cable[i];
+        if (t.state == Tether::Attached) b = maxf(b, clampf((t.tension - 900) / 7000, 0, .45f) + (c.reel[i] ? .10f : 0));
+    }
     if (audio) {
         AudioParams &a = audio->in;
         a.events.fetch_or(ev);
@@ -292,7 +322,7 @@ void Game::drawHands() {
 void Game::drawCables() {
     for (int i = 0; i < 2; i++) {
         const Tether &t = player.cable[i];
-        V3 muzzle = hand[i] + rotate(handQ[i], {0, .034f, .008f});
+        V3 from = meshHands ? muzzle(pose[i]) : hand[i] + rotate(handQ[i], {0, .034f, .008f});
         if (t.state == Tether::Idle) {
             Hit h;                                   // where a shot would land
             if (!player.findAnchor(city, hand[i], aimDir[i], h)) continue;
@@ -303,9 +333,9 @@ void Game::drawCables() {
             continue;
         }
         const uint32_t steel = 0xd8dce0;
-        if (t.state == Tether::Flying) { line(muzzle, t.head, .007f, steel); box(t.head, handQ[i], {.05f, .05f, .12f}, kSide[i], M_GLOW); continue; }
+        if (t.state == Tether::Flying) { line(from, t.head, .007f, steel); box(t.head, handQ[i], {.05f, .05f, .12f}, kSide[i], M_GLOW); continue; }
         for (int j = 1; j < t.n; j++) line(t.pt[j - 1], t.pt[j], .007f, steel);
-        V3 a = muzzle, b = t.last();
+        V3 a = from, b = t.last();
         float slack = maxf(0, t.length - t.wrapped() - len(b - a));
         int seg = slack > .05f ? 10 : 1;
         float sag = sqrtf(slack * len(b - a) * .375f);
@@ -415,13 +445,16 @@ void Game::drawBoard() {
     static const char *pad[] = {"LINEFALL", "", "L2 / R2   HOLD TO FIRE AND HANG ON", "L1 / R1   REEL IN", "LEFT STICK   RUN / STEER",
         "PUSH INTO A WALL TO RUN ON IT", "CROSS   JUMP / WALL JUMP", "CIRCLE   TUCK AND DIVE", "RIGHT STICK   TURN",
         "TRIANGLE   NEXT ROUTE", "SQUARE   COMFORT VIEW", "R3   RECENTRE     OPTIONS   RESET", "", "STEP OFF. FOLLOW THE HOOPS."};
+    static const char *touch[] = {"LINEFALL", "", "TRIGGER   HOLD TO FIRE AND HANG ON", "GRIP   REEL IN", "PULL WITH YOUR ARM TO SWING HARDER",
+        "LEFT STICK   RUN / STEER", "PUSH INTO A WALL TO RUN ON IT", "A   JUMP / WALL JUMP", "B   TUCK AND DIVE", "RIGHT STICK   TURN",
+        "X   NEXT ROUTE     Y   COMFORT VIEW", "PRESS RIGHT STICK   RECENTRE", "PRESS LEFT STICK   RESET", "STEP OFF. FOLLOW THE HOOPS."};
     V3 at = spawn + V3{0, 3.1f, -7};
     box(at + V3{0, -1.05f, -.08f}, {}, {2.75f, 1.75f, .05f}, 0x20262c);
-    for (int i = 0; i < 14; i++) label(at + V3{0, .45f - i * .235f, 0}, {}, i ? .0195f : .042f, i == 0 || i == 13 ? kOrange : kWhite, pad[i]);
+    for (int i = 0; i < 14; i++) label(at + V3{0, .45f - i * .235f, 0}, {}, i ? .0195f : .042f, i == 0 || i == 13 ? kOrange : kWhite, (touchBoard ? touch : pad)[i]);
 }
 
 const std::vector<Quad> &Game::scene() {
     q.clear();
-    drawTraffic(); drawRings(); drawBoard(); drawWind(); drawCables(); drawHands(); drawHud();
+    drawTraffic(); drawRings(); drawBoard(); drawWind(); drawCables(); if (!meshHands) drawHands(); drawHud();
     return q;
 }
