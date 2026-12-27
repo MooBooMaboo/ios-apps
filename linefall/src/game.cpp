@@ -112,6 +112,7 @@ void Game::update(float dt, const Controls &c) {
     ctl = c;
     clock += dt;
     if (!started || (c.recentre && !prev.recentre)) origin = c.headPos;
+    if (c.faceForward) { V3 h = rotate(c.headRot, {0, 0, -1}); yaw = -atan2f(-h.x, -h.z); }
     // Snap turn: 30 degrees about the head, so the view does not slide.
     if (fabsf(c.turn) > .7f && !snapped) { yaw -= (c.turn > 0 ? 1 : -1) * .5235988f; snapped = true; }
     if (fabsf(c.turn) < .4f) snapped = false;
@@ -413,7 +414,7 @@ void Game::drawBoard() {
     if (len2(player.pos - spawn) > 60 * 60) return;
     static const char *pad[] = {"LINEFALL", "", "L2 / R2   HOLD TO FIRE AND HANG ON", "L1 / R1   REEL IN", "LEFT STICK   RUN / STEER",
         "PUSH INTO A WALL TO RUN ON IT", "CROSS   JUMP / WALL JUMP", "CIRCLE   TUCK AND DIVE", "RIGHT STICK   TURN",
-        "TRIANGLE   NEXT ROUTE", "SQUARE   COMFORT VIEW", "R3   RECENTRE", "", "STEP OFF. FOLLOW THE HOOPS."};
+        "TRIANGLE   NEXT ROUTE", "SQUARE   COMFORT VIEW", "R3   RECENTRE     OPTIONS   RESET", "", "STEP OFF. FOLLOW THE HOOPS."};
     V3 at = spawn + V3{0, 3.1f, -7};
     box(at + V3{0, -1.05f, -.08f}, {}, {2.75f, 1.75f, .05f}, 0x20262c);
     for (int i = 0; i < 14; i++) label(at + V3{0, .45f - i * .235f, 0}, {}, i ? .0195f : .042f, i == 0 || i == 13 ? kOrange : kWhite, pad[i]);

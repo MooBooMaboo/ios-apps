@@ -8,6 +8,7 @@ struct Controls {
     float moveX = 0, moveY = 0, turn = 0;        // sticks, -1..1; moveY forward
     bool jump = false, dive = false, fire[2] = {}, reel[2] = {};
     bool nextRoute = false, comfort = false, recentre = false, respawn = false;
+    bool faceForward = false;                    // turn the world so you look at the start board
     V3 headPos;                                  // tracking space, metres
     Quat headRot;
     bool handsTracked = false;                   // else hands follow the head and the cables
