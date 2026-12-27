@@ -1,0 +1,694 @@
+From 041445ae9a76c9e44a334cc5666d0152590a7114 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 10:33:16 +0000
+Subject: [PATCH 3/3] Add tests for the Epic layer that run without the game
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01LztcNiQnFSGBLYouar1oto
+---
+ EpicSupport.Tests/EpicSupport.Tests.csproj |  40 +++
+ EpicSupport.Tests/Program.cs               | 387 +++++++++++++++++++++
+ EpicSupport.Tests/Stubs.cs                 | 230 ++++++++++++
+ 3 files changed, 657 insertions(+)
+ create mode 100644 EpicSupport.Tests/EpicSupport.Tests.csproj
+ create mode 100644 EpicSupport.Tests/Program.cs
+ create mode 100644 EpicSupport.Tests/Stubs.cs
+
+diff --git a/EpicSupport.Tests/EpicSupport.Tests.csproj b/EpicSupport.Tests/EpicSupport.Tests.csproj
+new file mode 100644
+index 00000000..22a33fd2
+--- /dev/null
++++ b/EpicSupport.Tests/EpicSupport.Tests.csproj
+@@ -0,0 +1,40 @@
++<Project Sdk="Microsoft.NET.Sdk">
++
++  <!--
++    Compiles the Epic layer together with the parts of LabFusion it uses, so it can be checked without the game's assemblies.
++    Types from the game and Unity are replaced by Stubs.cs.
++  -->
++  <PropertyGroup>
++    <OutputType>Exe</OutputType>
++    <TargetFramework>net6.0</TargetFramework>
++    <RollForward>Major</RollForward>
++    <ImplicitUsings>enable</ImplicitUsings>
++    <Nullable>disable</Nullable>
++    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
++    <DefineConstants>TRACE;EOS_PLATFORM_WINDOWS_64</DefineConstants>
++    <CheckEolTargetFramework>false</CheckEolTargetFramework>
++    <NoWarn>$(NoWarn);CS1591;CS0649;CS0067;CS1998;NU1701;NU1901;NU1902;NU1903;NU1904;MSB3277</NoWarn>
++  </PropertyGroup>
++
++  <ItemGroup>
++    <Compile Include="..\EpicSupport\**\*.cs" Exclude="..\EpicSupport\bin\**;..\EpicSupport\obj\**" Link="EpicSupport\%(RecursiveDir)%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Layers\NetworkLayer.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Layers\NetworkLayerDeterminer.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Lobbies\*.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Messages\NetworkChannel.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\RandomCodeGenerator.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Server\ServerID.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Client\ClientPlatformID.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\SDK\Modules\Module.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\SDK\Modules\ModuleLogger.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Utilities\ThreadHelper.cs" Link="LabFusion\%(Filename)%(Extension)" />
++  </ItemGroup>
++
++  <ItemGroup>
++    <Reference Include="JNISharp">
++      <HintPath>..\EpicSupport\dependencies\JNISharp.dll</HintPath>
++    </Reference>
++    <PackageReference Include="LavaGang.MelonLoader" Version="0.6.4" />
++  </ItemGroup>
++
++</Project>
+diff --git a/EpicSupport.Tests/Program.cs b/EpicSupport.Tests/Program.cs
+new file mode 100644
+index 00000000..de7e8e35
+--- /dev/null
++++ b/EpicSupport.Tests/Program.cs
+@@ -0,0 +1,387 @@
++using System.Net.Security;
++using System.Reflection;
++using System.Security.Cryptography;
++using System.Security.Cryptography.X509Certificates;
++
++using Epic.OnlineServices;
++
++using LabFusion.Network;
++using LabFusion.SDK.Modules;
++using LabFusion.Utilities;
++
++using MarrowFusion.Epic;
++using MarrowFusion.Epic.Utilities;
++
++// Normally assigned when the module is registered in game
++typeof(EpicModule).GetProperty(nameof(EpicModule.Logger)).SetValue(null, new ModuleLogger("Tests"));
++
++int failures = 0;
++
++foreach (var test in typeof(Tests).GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.DeclaredOnly))
++{
++    try
++    {
++        FusionLogger.Warnings.Clear();
++        test.Invoke(null, null);
++        Console.WriteLine($"PASS {test.Name}");
++    }
++    catch (Exception ex)
++    {
++        failures++;
++        Console.WriteLine($"FAIL {test.Name}: {(ex.InnerException ?? ex).Message}");
++    }
++}
++
++Console.WriteLine(failures == 0 ? "All tests passed." : $"{failures} test(s) failed.");
++return failures == 0 ? 0 : 1;
++
++public static class Tests
++{
++    private const byte Reliable = EOSP2P.ServerReliableChannel;
++    private const byte Unreliable = EOSP2P.ServerUnreliableChannel;
++
++    private static readonly ProductUserId Alice = new((IntPtr)0x1000);
++    private static readonly ProductUserId Bob = new((IntPtr)0x2000);
++
++    public static void Messages_of_every_size_survive_a_round_trip()
++    {
++        int payload = PacketFragmenter.MaxPayloadSize;
++        var receiver = new PacketFragmenter();
++        var sender = new PacketFragmenter();
++
++        foreach (int size in new[] { 0, 1, payload - 1, payload, payload + 1, payload * 64, payload * 64 + 1, PacketFragmenter.MaxMessageSize })
++        {
++            var message = Message(size, size);
++            byte[] result = null;
++
++            foreach (var packet in Split(sender, message))
++            {
++                Check(packet.Length <= PacketFragmenter.MaxPacketSize, "packet is larger than EOS allows");
++                Check(result == null, "completed before the last fragment");
++                result = Receive(receiver, Alice, packet, Reliable);
++            }
++
++            Same(message, result);
++        }
++
++        Check(receiver.PendingCount == 0, "left something pending");
++    }
++
++    public static void Header_matches_upstream()
++    {
++        var packets = Split(new PacketFragmenter(), Message(PacketFragmenter.MaxPayloadSize + 5, 1));
++
++        Same(new byte[] { 0, 0, 0, 0, 0, 0, 0 }, packets[0][..7]);
++        Same(new byte[] { 0, 0, 0, 0, 1, 0, 1 }, packets[1][..7]);
++        Check(packets[1].Length == 12, "wrong length");
++    }
++
++    public static void Senders_with_the_same_packet_id_are_not_mixed()
++    {
++        var receiver = new PacketFragmenter();
++        var fromAlice = Message(3000, 1);
++        var fromBob = Message(3000, 2);
++        var a = Split(new PacketFragmenter(), fromAlice);
++        var b = Split(new PacketFragmenter(), fromBob);
++
++        byte[] alice = null, bob = null;
++
++        for (int i = 0; i < a.Count; i++)
++        {
++            alice = Receive(receiver, Alice, a[i], Reliable);
++            bob = Receive(receiver, Bob, b[i], Reliable);
++        }
++
++        Same(fromAlice, alice);
++        Same(fromBob, bob);
++    }
++
++    public static void Unreliable_fragments_can_arrive_out_of_order_and_twice()
++    {
++        var receiver = new PacketFragmenter();
++        var message = Message(5000, 3);
++        var packets = Split(new PacketFragmenter(), message);
++
++        packets.Reverse();
++        packets.Insert(1, packets[0]);
++
++        byte[] result = null;
++        foreach (var packet in packets)
++        {
++            result = Receive(receiver, Alice, packet, Unreliable) ?? result;
++        }
++
++        Same(message, result);
++    }
++
++    public static void Lost_fragments_never_block_other_messages()
++    {
++        var receiver = new PacketFragmenter();
++        var lossy = new PacketFragmenter();
++
++        // Bob loses the end of 1000 messages within an instant
++        for (int i = 0; i < 1000; i++)
++        {
++            Receive(receiver, Bob, Split(lossy, Message(2000, i))[0], Unreliable);
++        }
++
++        Check(receiver.PendingCount <= PacketFragmenter.MaxUnreliableReassemblies, $"{receiver.PendingCount} partial messages piled up");
++
++        var message = Message(4000, 4);
++        byte[] result = null;
++
++        foreach (var packet in Split(new PacketFragmenter(), message))
++        {
++            result = Receive(receiver, Alice, packet, Reliable);
++        }
++
++        Same(message, result);
++    }
++
++    public static void Malformed_packets_are_dropped()
++    {
++        var receiver = new PacketFragmenter();
++        var full = PacketFragmenter.MaxPacketSize;
++
++        Check(Receive(receiver, Alice, new byte[3], Reliable) == null, "accepted a short header");
++        Check(Receive(receiver, Alice, Packet(1, 0, false, 20), Reliable) == null, "accepted a partial fragment");
++        Check(Receive(receiver, Alice, Packet(2, ushort.MaxValue, true, full), Reliable) == null, "accepted a huge fragment id");
++        Check(receiver.PendingCount == 0, "a malformed packet was stored");
++
++        // Fragment 5, then a message that claims to end at fragment 2
++        Receive(receiver, Alice, Packet(3, 5, false, full), Unreliable);
++        Check(Receive(receiver, Alice, Packet(3, 2, true, 20), Unreliable) == null, "accepted a conflicting end");
++        Check(receiver.PendingCount == 0, "a conflicting message was kept");
++    }
++
++    public static void Leaving_players_are_cleaned_up()
++    {
++        var receiver = new PacketFragmenter();
++
++        Receive(receiver, Alice, Split(new PacketFragmenter(), Message(3000, 1))[0], Reliable);
++        Receive(receiver, Bob, Split(new PacketFragmenter(), Message(3000, 1))[0], Reliable);
++
++        receiver.ClearPendingForSender(Alice);
++
++        Check(receiver.PendingCount == 1, "removed the wrong player");
++    }
++
++    public static void Only_the_server_can_send_server_messages()
++    {
++        var p2p = new EOSP2P(null, null, Alice);
++
++        Check(!p2p.Receiver.IsSenderAllowed(Bob, EOSP2P.ServerReliableChannel), "accepted a client without a server");
++
++        p2p.Server.IsRunning = true;
++        p2p.Client.ConnectedUserId = Alice;
++
++        foreach (byte channel in new[] { EOSP2P.ClientReliableChannel, EOSP2P.ClientUnreliableChannel })
++        {
++            Check(!p2p.Receiver.IsSenderAllowed(Bob, channel), "a client was able to act as the server");
++            Check(p2p.Receiver.IsSenderAllowed(new ProductUserId(Alice.InnerHandle), channel), "rejected the server");
++        }
++
++        Check(p2p.Receiver.IsSenderAllowed(Bob, EOSP2P.ServerReliableChannel), "rejected a client");
++        Check(!p2p.Receiver.IsSenderAllowed(Bob, 0), "accepted an unknown channel");
++    }
++
++    public static void Lobby_attributes_are_batched_and_retried()
++    {
++        var pending = new PendingAttributes();
++
++        pending.Set("Full", "False");
++        pending.Set("Game", "BONELAB");
++        pending.Set("Full", "True");
++
++        var taken = pending.Take();
++        Check(taken.Count == 2 && taken["Full"] == "True", "did not keep the latest values");
++        Check(!pending.HasPending, "still pending after being taken");
++
++        // The update fails, but a newer value was written in the meantime
++        pending.Set("Full", "False");
++        pending.Restore(taken);
++
++        taken = pending.Take();
++        Check(taken["Full"] == "False" && taken["Game"] == "BONELAB", "restored an outdated value");
++    }
++
++    public static void Credentials_can_be_replaced()
++    {
++        string path = Path.GetTempFileName();
++
++        try
++        {
++            File.WriteAllText(path, "{\"ProductId\":\"a\",\"ClientId\":\"b\",\"ClientSecret\":\"c\",\"SandboxId\":\"d\",\"DeploymentId\":\"e\"}");
++            Check(EOSCredentials.Load(path).DeploymentId == "e", "did not load the file");
++
++            File.WriteAllText(path, "{\"ProductId\":\"a\"}");
++            Check(EOSCredentials.Load(path) == null, "accepted missing values");
++
++            File.WriteAllText(path, "not json");
++            Check(EOSCredentials.Load(path) == null, "accepted invalid json");
++        }
++        finally
++        {
++            File.Delete(path);
++        }
++
++        Check(EOSCredentials.Load(path) == EOSCredentials.Default, "did not fall back to the default");
++    }
++
++    public static void Certificates_need_a_trusted_root_and_the_right_host()
++    {
++        using var root = Authority("CN=Trusted");
++        using var otherRoot = Authority("CN=Other");
++        using var trusted = Leaf(root);
++        using var untrusted = Leaf(otherRoot);
++
++        string directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString())).FullName;
++
++        try
++        {
++            // Android stores them as PEM files that end in a number
++            File.WriteAllText(Path.Combine(directory, "00000000.0"), new string(PemEncoding.Write("CERTIFICATE", root.RawData)));
++            File.WriteAllText(Path.Combine(directory, "00000001.0"), "garbage");
++
++            var roots = CertificateValidator.LoadRoots(new[] { "/does/not/exist", directory });
++            Check(roots.Count == 1, $"loaded {roots.Count} roots");
++
++            const SslPolicyErrors chainError = SslPolicyErrors.RemoteCertificateChainErrors;
++
++            Check(CertificateValidator.ValidateWithRoots(trusted, null, chainError, roots), "rejected a trusted certificate");
++            Check(!CertificateValidator.ValidateWithRoots(untrusted, null, chainError, roots), "accepted an untrusted certificate");
++            Check(!CertificateValidator.ValidateWithRoots(trusted, null, chainError | SslPolicyErrors.RemoteCertificateNameMismatch, roots), "accepted the wrong host");
++            Check(!CertificateValidator.ValidateWithRoots(trusted, null, chainError, new X509Certificate2Collection()), "accepted without any roots");
++        }
++        finally
++        {
++            Directory.Delete(directory, true);
++        }
++    }
++
++    public static void Async_calls_continue_on_the_main_thread()
++    {
++        int mainThread = Environment.CurrentManagedThreadId;
++        var tick = typeof(ThreadHelper).GetMethod("Tick", BindingFlags.Static | BindingFlags.NonPublic);
++
++        var task = Task.Run(async () =>
++        {
++            await MainThread.SwitchAsync();
++            int first = Environment.CurrentManagedThreadId;
++
++            await Task.Delay(10);
++
++            await MainThread.SwitchAsync();
++            return (first, second: Environment.CurrentManagedThreadId);
++        });
++
++        var timeout = DateTime.UtcNow.AddSeconds(10);
++        while (!task.IsCompleted && DateTime.UtcNow < timeout)
++        {
++            tick.Invoke(null, null);
++            Thread.Sleep(1);
++        }
++
++        Check(task.IsCompletedSuccessfully && task.Result == (mainThread, mainThread), "ran on another thread");
++    }
++
++    public static void Epic_is_the_default_layer()
++    {
++        var epic = new EpicGamesNetworkLayer();
++
++        NetworkLayerManager.SupportedLayers.Add(new OtherLayer());
++        NetworkLayerManager.SupportedLayers.Add(epic);
++
++        Check(NetworkLayerDeterminer.GetDefaultLayer() == epic, "Epic was not picked");
++
++        NetworkLayerManager.SupportedLayers.Remove(epic);
++
++        Check(NetworkLayerDeterminer.GetDefaultLayer() is OtherLayer, "did not fall back");
++    }
++
++    private static List<byte[]> Split(PacketFragmenter fragmenter, byte[] message)
++    {
++        var packets = new List<byte[]>();
++
++        foreach (var packet in fragmenter.Fragment(message))
++        {
++            packets.Add(packet.ToArray());
++        }
++
++        return packets;
++    }
++
++    private static byte[] Receive(PacketFragmenter fragmenter, ProductUserId sender, byte[] packet, byte channel)
++    {
++        return fragmenter.ProcessIncoming(sender, packet, channel, channel == Reliable, out var payload) ? payload.ToArray() : null;
++    }
++
++    private static byte[] Message(int size, int seed)
++    {
++        var message = new byte[size];
++        new Random(seed).NextBytes(message);
++        return message;
++    }
++
++    private static byte[] Packet(uint packetId, ushort fragmentId, bool last, int size)
++    {
++        var packet = new byte[size];
++        BitConverter.TryWriteBytes(packet, packetId);
++        BitConverter.TryWriteBytes(packet.AsSpan(4), fragmentId);
++        packet[6] = last ? (byte)1 : (byte)0;
++        return packet;
++    }
++
++    private static X509Certificate2 Authority(string name)
++    {
++        var request = new CertificateRequest(name, RSA.Create(2048), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
++        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
++        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10));
++    }
++
++    private static X509Certificate2 Leaf(X509Certificate2 authority)
++    {
++        var request = new CertificateRequest("CN=api.epicgames.dev", RSA.Create(2048), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
++        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new Oid("1.3.6.1.5.5.7.3.1") }, false));
++        return request.Create(authority, DateTimeOffset.UtcNow.AddHours(-1), DateTimeOffset.UtcNow.AddDays(5), new byte[] { 1 });
++    }
++
++    private static void Same(byte[] expected, byte[] actual)
++    {
++        Check(actual != null, "the message never completed");
++        Check(expected.AsSpan().SequenceEqual(actual), "the message was corrupted");
++    }
++
++    private static void Check(bool condition, string message)
++    {
++        if (!condition)
++        {
++            throw new Exception(message);
++        }
++    }
++
++    private class OtherLayer : EmptyLayer { }
++
++    private abstract class EmptyLayer : NetworkLayer
++    {
++        public override string Title => "Other";
++        public override string Platform => "Other";
++        public override bool IsServerRunning => false;
++        public override ServerID RunningServerID => default;
++        public override bool IsClientConnected => false;
++        public override ClientPlatformID? ClientID => null;
++        public override ServerID ConnectedServerID => default;
++        public override bool CheckSupported() => true;
++        public override bool CheckValidation() => true;
++        public override void SendToClient(NetMessage message, NetworkChannel channel, ClientPlatformID client) { }
++        public override void SendToClients(NetMessage message, NetworkChannel channel, ReadOnlySpan<ClientPlatformID> clients) { }
++        public override void SendToServer(NetMessage message, NetworkChannel channel) { }
++        protected override Task<bool> TryLogInAsync(CancellationToken cancellationToken) => Task.FromResult(true);
++        protected override Task<bool> TryLogOutAsync(CancellationToken cancellationToken) => Task.FromResult(true);
++        protected override Task<bool> TryStartServerAsync(CancellationToken cancellationToken) => Task.FromResult(true);
++        protected override Task<bool> TryStopServerAsync(CancellationToken cancellationToken) => Task.FromResult(true);
++        protected override Task<bool> TryDisconnectClientAsync(ClientPlatformID client, CancellationToken cancellationToken) => Task.FromResult(true);
++        protected override Task<bool> TryConnectToServerAsync(ServerID server, CancellationToken cancellationToken) => Task.FromResult(true);
++        protected override Task<bool> TryDisconnectFromServerAsync(CancellationToken cancellationToken) => Task.FromResult(true);
++    }
++}
+diff --git a/EpicSupport.Tests/Stubs.cs b/EpicSupport.Tests/Stubs.cs
+new file mode 100644
+index 00000000..1cb20c1d
+--- /dev/null
++++ b/EpicSupport.Tests/Stubs.cs
+@@ -0,0 +1,230 @@
++// The smallest possible versions of the LabFusion and game types that the Epic layer touches.
++// The signatures have to match the real ones, the behavior does not.
++
++using System.Reflection;
++
++namespace Il2CppSLZ.Marrow.Warehouse
++{
++    public class LevelCrate { }
++
++    public class Barcode
++    {
++        public Barcode(string id) { }
++    }
++}
++
++namespace LabFusion
++{
++    public static class FusionMod
++    {
++        public static readonly Version Version = new(1, 15, 0);
++    }
++}
++
++namespace LabFusion.Marrow
++{
++    public static class AssetWarehouseSearcher
++    {
++        public static bool HasCrate<TCrate>(Il2CppSLZ.Marrow.Warehouse.Barcode barcode) => false;
++    }
++}
++
++namespace LabFusion.Support
++{
++    public static class GameInfo
++    {
++        public static string GameName => "BONELAB";
++    }
++}
++
++namespace LabFusion.Extensions
++{
++    public static class StringExtensions
++    {
++        public static string Contract(this IList<string> list) => string.Join(";", list);
++    }
++
++    public static class ActionExtensions
++    {
++        public static void InvokeSafe(this Action action, string task) => action?.Invoke();
++    }
++}
++
++namespace LabFusion.Data
++{
++    public class LobbyInfo
++    {
++        public Network.ServerID LobbyID { get; set; }
++        public string LobbyCode { get; set; }
++        public string LevelBarcode { get; set; }
++        public Version LobbyVersion { get; set; } = new();
++        public int PlayerCount { get; set; }
++        public int MaxPlayers { get; set; }
++        public Network.ServerPrivacy Privacy { get; set; }
++    }
++
++    public static class PersistentData
++    {
++        public static string GetAbsolutePath(string relativePath) => Path.Combine(Path.GetTempPath(), relativePath);
++    }
++
++    public static class ExternalResources
++    {
++        public static bool IsAvailable => false;
++
++        public static string GetAbsolutePath(string relativePath) => relativePath;
++    }
++}
++
++namespace LabFusion.Utilities
++{
++    public static class FusionLogger
++    {
++        public static List<string> Warnings { get; } = new();
++
++        public static void Log(string text, ConsoleColor color = ConsoleColor.White) { }
++
++        public static void Warn(string text) => Warnings.Add(text);
++
++        public static void Error(string text) => Warnings.Add(text);
++
++        public static void LogException(string task, Exception exception) => Warnings.Add($"{task}: {exception}");
++    }
++
++    public static class PlatformHelper
++    {
++        public static bool IsAndroid => false;
++
++        public static Task<string> GetPlatformUsernameAsync() => Task.FromResult("Player");
++    }
++
++    public static class DllTools
++    {
++        public static uint GetLastError() => 0;
++    }
++
++    public static class AssemblyUtilities
++    {
++        public static void LoadAllValid<T>(Assembly assembly, Action<Type> run) { }
++    }
++}
++
++namespace LabFusion.UI.Popups
++{
++    public enum NotificationType { INFORMATION, WARNING, ERROR, SUCCESS }
++
++    public struct NotificationText
++    {
++        public static implicit operator NotificationText(string text) => default;
++    }
++
++    public class Notification
++    {
++        public NotificationText Title { get; set; }
++        public NotificationText Message { get; set; }
++        public string Tag { get; set; }
++        public bool ShowPopup { get; set; }
++        public float PopupLength { get; set; }
++        public NotificationType Type { get; set; }
++        public bool SaveToMenu { get; set; }
++    }
++
++    public static class Notifier
++    {
++        public static void Send(Notification notification) { }
++
++        public static void Cancel(string tag) { }
++    }
++}
++
++namespace LabFusion.Preferences.Client
++{
++    public class FusionPref<T>
++    {
++        public T Value { get; set; }
++
++        public Action<T> OnValueChanged { get; set; }
++    }
++
++    public static class ClientSettings
++    {
++        public static FusionPref<string> NetworkLayerTitle { get; } = new() { Value = string.Empty };
++
++        public static FusionPref<bool> EpicDirectConnections { get; } = new();
++    }
++}
++
++namespace LabFusion.Network.Serialization
++{
++    public interface INetSerializer
++    {
++        void SerializeValue(ref string value);
++    }
++
++    public interface INetSerializable
++    {
++        int? GetSize() => null;
++
++        void Serialize(INetSerializer serializer);
++    }
++
++    public static class SizeExtensions
++    {
++        public static int GetSize(this string value) => value.Length;
++    }
++}
++
++namespace LabFusion.Network
++{
++    public unsafe class NetMessage
++    {
++        public int Length { get; init; }
++
++        public byte* Buffer { get; init; }
++    }
++
++    public static class MessageManager
++    {
++        public static void ReadMessageOnServer(ReadOnlySpan<byte> buffer, ClientPlatformID sender) { }
++
++        public static void ReadMessageOnClient(ReadOnlySpan<byte> buffer) { }
++    }
++
++    public static class NetworkManager
++    {
++        public static event Action ServerEstablished, ServerLost;
++
++        public static void DisconnectClientAndServer() { }
++    }
++
++    public static class ServerManager
++    {
++        public static bool IsServerRunning => false;
++    }
++
++    public static class LobbyInfoManager
++    {
++        public static Data.LobbyInfo LobbyInfo => null;
++
++        public static event Action OnLobbyInfoChanged;
++    }
++
++    public class EmptyNetworkLayer { }
++
++    public static class NetworkLayerManager
++    {
++        public static NetworkLayer Layer { get; set; }
++
++        public static bool HasLayer => Layer != null;
++
++        public static List<NetworkLayer> SupportedLayers { get; } = new();
++
++        public static Dictionary<string, NetworkLayer> LayerTitleLookup { get; } = new();
++
++        public static NetworkLayer GetLayer<T>() => null;
++
++        public static void LoadLayers(Assembly assembly) { }
++
++        public static void LogOut() { }
++    }
++}
+-- 
+2.43.0
+

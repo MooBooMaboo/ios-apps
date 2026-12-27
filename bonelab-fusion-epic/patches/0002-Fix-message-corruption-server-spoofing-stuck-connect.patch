@@ -1,0 +1,2842 @@
+From 6d14d44c64059aee8ff0ec3fee7380693f1aef70 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 10:33:16 +0000
+Subject: [PATCH 2/3] Fix message corruption, server spoofing, stuck
+ connections and ghost lobbies on the Epic layer
+
+- Reassemble fragments per sender, and never let lost packets block other messages
+- Only accept server messages from the connected server
+- Time out failed connections instead of leaving the client unable to join again
+- Send lobby metadata in one update, and destroy lobbies that finish creating after the server stopped
+- Support friends only servers and the friends filter
+- Only call the EOS SDK from the main thread, and release it when logging out
+- Validate certificates when logging in on Quest
+- Allow the Epic product to be replaced with epic_credentials.json
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01LztcNiQnFSGBLYouar1oto
+---
+ EpicSupport/Docs/Setup.md                     |  18 +-
+ EpicSupport/Layer/Auth/EOSAuth.cs             |  27 +-
+ EpicSupport/Layer/Auth/EpicWebAPI.cs          |  15 +-
+ EpicSupport/Layer/Connect/EOSConnect.cs       |  97 +++++-
+ EpicSupport/Layer/EOSRuntime.cs               |  44 ++-
+ EpicSupport/Layer/EpicGamesNetworkLayer.cs    | 109 +++---
+ EpicSupport/Layer/Friends/EOSFriends.cs       | 128 +++++--
+ EpicSupport/Layer/Lobby/EOSLobby.cs           | 229 +++++++++----
+ EpicSupport/Layer/Lobby/EpicLobby.cs          |  16 +-
+ EpicSupport/Layer/Lobby/EpicLobbyQuery.cs     |  78 ++---
+ EpicSupport/Layer/Lobby/EpicMatchmaker.cs     | 198 ++++++-----
+ EpicSupport/Layer/Lobby/PendingAttributes.cs  |  36 ++
+ EpicSupport/Layer/P2P/EOSP2P.cs               |  32 +-
+ EpicSupport/Layer/P2P/EOSP2PClient.cs         |  73 ++--
+ EpicSupport/Layer/P2P/EOSP2PReceiver.cs       | 118 +++++--
+ EpicSupport/Layer/P2P/EOSP2PSender.cs         |   9 +
+ EpicSupport/Layer/P2P/EOSP2PServer.cs         |   3 +-
+ EpicSupport/Layer/P2P/PacketFragmenter.cs     | 317 ++++++++++--------
+ EpicSupport/Layer/Platform/EOSCredentials.cs  |  66 ++++
+ EpicSupport/Layer/Platform/EOSPlatform.cs     |  25 +-
+ EpicSupport/Layer/UserInfo/EOSUserInfo.cs     |   6 +
+ EpicSupport/Utilities/CertificateValidator.cs | 101 ++++++
+ EpicSupport/Utilities/MainThread.cs           |  27 ++
+ 23 files changed, 1272 insertions(+), 500 deletions(-)
+ create mode 100644 EpicSupport/Layer/Lobby/PendingAttributes.cs
+ create mode 100644 EpicSupport/Layer/Platform/EOSCredentials.cs
+ create mode 100644 EpicSupport/Utilities/CertificateValidator.cs
+ create mode 100644 EpicSupport/Utilities/MainThread.cs
+
+diff --git a/EpicSupport/Docs/Setup.md b/EpicSupport/Docs/Setup.md
+index 63328cec..4e9a19a7 100644
+--- a/EpicSupport/Docs/Setup.md
++++ b/EpicSupport/Docs/Setup.md
+@@ -10,5 +10,19 @@
+ - Create a "Client Policy" with the following settings:
+     - Client policy type : Peer2Peer
+ - Save the client policy and then create a client under the "Clients" section with the newly created client policy.
+-- Go to the "SDK Download & Credentials" tab and paste all the credentials (ProductName, ProductId, ClientId, ClientSecret, SandboxId, DeploymentId) into the corresponding fields in EOSPlatform.cs.
+-- Done
+\ No newline at end of file
++- Go to the "SDK Download & Credentials" tab and copy the credentials into a file named `epic_credentials.json`:
++
++```json
++{
++  "ProductId": "",
++  "ClientId": "",
++  "ClientSecret": "",
++  "SandboxId": "",
++  "DeploymentId": ""
++}
++```
++- Place the file in Fusion's persistent data folder. Its location is logged on startup as "Data is at ...".
++- To ship the credentials with a build instead, replace the constants in EOSPlatform.cs.
++- Done
++
++Players can only see and join each other if they use the same credentials.
+diff --git a/EpicSupport/Layer/Auth/EOSAuth.cs b/EpicSupport/Layer/Auth/EOSAuth.cs
+index e8dda488..d0f1be7d 100644
+--- a/EpicSupport/Layer/Auth/EOSAuth.cs
++++ b/EpicSupport/Layer/Auth/EOSAuth.cs
+@@ -2,6 +2,7 @@ using Epic.OnlineServices;
+ using Epic.OnlineServices.Auth;
+ using LabFusion.UI.Popups;
+ using LabFusion.Utilities;
++using MarrowFusion.Epic.Utilities;
+ 
+ namespace MarrowFusion.Epic;
+ 
+@@ -13,12 +14,13 @@ internal class EOSAuth : EOSInterface
+     internal AuthInterface AuthInterface;
+     internal EpicAccountId LocalAccountId;
+     
+-    private EpicWebAPI webAPI = new EpicWebAPI();
++    private readonly EpicWebAPI webAPI;
+     
+     internal EOSAuth(EOSRuntime eosRuntime, AuthInterface authInterface)
+     {
+         Runtime = eosRuntime;
+         AuthInterface = authInterface;
++        webAPI = new EpicWebAPI(eosRuntime.Platform.Credentials);
+     }
+ 
+     internal override Task<bool> InitializeAsync()
+@@ -46,8 +48,10 @@ internal class EOSAuth : EOSInterface
+         return await LoginAsync(LoginCredentialType.AccountPortal);
+     }
+     
+-    private Task<bool> LoginAsync(LoginCredentialType type, string token = null)
++    private async Task<bool> LoginAsync(LoginCredentialType type, string token = null)
+     {
++        await MainThread.SwitchAsync();
++
+         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+  
+         var options = new LoginOptions
+@@ -70,10 +74,15 @@ internal class EOSAuth : EOSInterface
+                 return;
+             }
+  
++            EpicModule.Logger.Log($"{type} login was not successful: {data.ResultCode}");
+             tcs.TrySetResult(false);
+         });
+  
+-        return tcs.Task;
++        bool result = await tcs.Task;
++
++        await MainThread.SwitchAsync();
++
++        return result;
+     }
+     
+     private async Task<bool> LoginWithDeviceCodeAsync()
+@@ -81,6 +90,9 @@ internal class EOSAuth : EOSInterface
+         try
+         {
+             var device = await webAPI.BeginDeviceAuthAsync();
++
++            // Notifications have to be sent from the main thread as well
++            await MainThread.SwitchAsync();
+  
+             EpicModule.Logger.Log($"URL: {device.VerificationUri}");
+             EpicModule.Logger.Log($"Pin Code: {device.UserCode}");
+@@ -89,7 +101,9 @@ internal class EOSAuth : EOSInterface
+             OnPinCodeReceived(device.VerificationUri, device.UserCode, device.ExpiresIn);
+  
+             var tokens = await webAPI.WaitForDeviceAuthAsync(device);
+- 
++
++            await MainThread.SwitchAsync();
++
+             Notifier.Cancel(NotificationTag);
+  
+             if (await LoginAsync(LoginCredentialType.RefreshToken, tokens.RefreshToken))
+@@ -102,6 +116,7 @@ internal class EOSAuth : EOSInterface
+         }
+         catch (TimeoutException)
+         {
++            await MainThread.SwitchAsync();
+             OnPinCodeExpired();
+             return false;
+         }
+@@ -110,12 +125,16 @@ internal class EOSAuth : EOSInterface
+             EpicModule.Logger.LogException("device code login", ex);
+             EpicModule.Logger.Log($"Response status: {ex.Status}");
+             EpicModule.Logger.Log($"Response body: {ex.ResponseBody}");
++
++            await MainThread.SwitchAsync();
+             Notifier.Cancel(NotificationTag);
+             return false;
+         }
+         catch (Exception ex)
+         {
+             EpicModule.Logger.LogException("device code login", ex);
++
++            await MainThread.SwitchAsync();
+             Notifier.Cancel(NotificationTag);
+             return false;
+         }
+diff --git a/EpicSupport/Layer/Auth/EpicWebAPI.cs b/EpicSupport/Layer/Auth/EpicWebAPI.cs
+index 7792b6f5..51393255 100644
+--- a/EpicSupport/Layer/Auth/EpicWebAPI.cs
++++ b/EpicSupport/Layer/Auth/EpicWebAPI.cs
+@@ -4,6 +4,8 @@ using System.Text;
+ using System.Text.Json;
+ using System.Text.Json.Serialization;
+ 
++using MarrowFusion.Epic.Utilities;
++
+ namespace MarrowFusion.Epic;
+ 
+ internal class EpicWebAPI
+@@ -13,13 +15,16 @@ internal class EpicWebAPI
+     private const string TokenUrl = "https://api.epicgames.dev/epic/oauth/v2/token";
+ 
+     private readonly HttpClient http;
++    private readonly EOSCredentials credentials;
+ 
+-    internal EpicWebAPI()
++    internal EpicWebAPI(EOSCredentials credentials)
+     {
++        this.credentials = credentials;
++
+         var handler = new HttpClientHandler()
+         {
+             ClientCertificateOptions = ClientCertificateOption.Manual,
+-            ServerCertificateCustomValidationCallback = (_, _, _, _) => true
++            ServerCertificateCustomValidationCallback = CertificateValidator.Validate
+         };
+         
+         http = new HttpClient(handler)
+@@ -32,7 +37,7 @@ internal class EpicWebAPI
+     {
+         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+         {
+-            ["client_id"] = EOSPlatform.ClientId
++            ["client_id"] = credentials.ClientId
+         });
+ 
+         using var resp = await http.PostAsync(DeviceAuthUrl, content).ConfigureAwait(false);
+@@ -48,14 +53,14 @@ internal class EpicWebAPI
+     {
+         var form = new Dictionary<string, string>(grantParams)
+         {
+-            ["deployment_id"] = EOSPlatform.DeploymentId,
++            ["deployment_id"] = credentials.DeploymentId,
+             ["scope"] = Scope
+         };
+ 
+         using var req = new HttpRequestMessage(HttpMethod.Post, TokenUrl);
+         req.Content = new FormUrlEncodedContent(form);
+         req.Headers.Authorization = new AuthenticationHeaderValue("Basic",
+-            Convert.ToBase64String(Encoding.UTF8.GetBytes($"{EOSPlatform.ClientId}:{EOSPlatform.ClientSecret}")));
++            Convert.ToBase64String(Encoding.UTF8.GetBytes($"{credentials.ClientId}:{credentials.ClientSecret}")));
+ 
+         using var resp = await http.SendAsync(req).ConfigureAwait(false);
+         var body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+diff --git a/EpicSupport/Layer/Connect/EOSConnect.cs b/EpicSupport/Layer/Connect/EOSConnect.cs
+index 2387646d..d841879a 100644
+--- a/EpicSupport/Layer/Connect/EOSConnect.cs
++++ b/EpicSupport/Layer/Connect/EOSConnect.cs
+@@ -1,7 +1,7 @@
+ ﻿using Epic.OnlineServices;
+ using Epic.OnlineServices.Connect;
+ using LabFusion.Network;
+-using LabFusion.Utilities;
++using MarrowFusion.Epic.Utilities;
+ 
+ namespace MarrowFusion.Epic;
+ 
+@@ -24,8 +24,18 @@ internal class EOSConnect : EOSInterface
+         return LoginAsync();
+     }
+ 
++    internal override void Shutdown()
++    {
++        UnregisterAuthExpiration();
++    }
++
+     private async Task<bool> LoginAsync()
+     {
++        await MainThread.SwitchAsync();
++
++        if (Runtime.IsShutdown)
++            return false;
++
+         string idToken = Runtime.Auth.CopyIdToken();
+         if (string.IsNullOrEmpty(idToken))
+         {
+@@ -43,6 +53,12 @@ internal class EOSConnect : EOSInterface
+         };
+         
+         var loginResult = await LoginAsync(loginOptions);
++
++        await MainThread.SwitchAsync();
++
++        if (Runtime.IsShutdown)
++            return false;
++
+         if (loginResult.ResultCode == Result.Success)
+         {
+             LocalUserId = loginResult.LocalUserId;
+@@ -55,6 +71,12 @@ internal class EOSConnect : EOSInterface
+             };
+ 
+             var createUserResult = await CreateUserAsync(createUserOptions);
++
++            await MainThread.SwitchAsync();
++
++            if (Runtime.IsShutdown)
++                return false;
++
+             if (createUserResult.ResultCode != Result.Success)
+             {
+                 EpicModule.Logger.Error($"CreateUser failed: {createUserResult.ResultCode}");
+@@ -124,7 +146,7 @@ internal class EOSConnect : EOSInterface
+ 
+     private async Task RefreshTokenAsync()
+     {
+-        if (await LoginAsync())
++        if (await LoginAsync() || Runtime.IsShutdown)
+             return;
+ 
+         EpicModule.Logger.Error("Failed to refresh connect token, logging out...");
+@@ -132,8 +154,75 @@ internal class EOSConnect : EOSInterface
+         NetworkLayerManager.LogOut();
+     }
+     
+-    internal Task<EpicAccountId> GetEpicAccountIdAsync(ProductUserId productUserId)
++    /// <summary>
++    /// Finds the product user IDs of Epic accounts. Accounts that have never logged into Fusion are left out.
++    /// </summary>
++    /// <param name="epicAccountIds"></param>
++    /// <returns>The IDs, or null if the request failed.</returns>
++    internal async Task<HashSet<string>> GetProductUserIdsAsync(List<string> epicAccountIds)
++    {
++        var productUserIds = new HashSet<string>();
++
++        foreach (var chunk in epicAccountIds.Chunk(ConnectInterface.QUERYEXTERNALACCOUNTMAPPINGS_MAX_ACCOUNT_IDS))
++        {
++            await MainThread.SwitchAsync();
++
++            if (Runtime.IsShutdown)
++                return null;
++
++            var tcs = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
++
++            var queryOptions = new QueryExternalAccountMappingsOptions
++            {
++                LocalUserId = LocalUserId,
++                AccountIdType = ExternalAccountType.Epic,
++                ExternalAccountIds = chunk.Select(id => (Utf8String)id).ToArray()
++            };
++
++            ConnectInterface.QueryExternalAccountMappings(ref queryOptions, null, (ref QueryExternalAccountMappingsCallbackInfo data) =>
++            {
++                tcs.TrySetResult(data.ResultCode);
++            });
++
++            var result = await tcs.Task;
++
++            await MainThread.SwitchAsync();
++
++            if (Runtime.IsShutdown)
++                return null;
++
++            if (result != Result.Success)
++            {
++                EpicModule.Logger.Error($"Failed to query friend mappings: {result}");
++                return null;
++            }
++
++            foreach (var epicAccountId in chunk)
++            {
++                var mappingOptions = new GetExternalAccountMappingsOptions
++                {
++                    LocalUserId = LocalUserId,
++                    AccountIdType = ExternalAccountType.Epic,
++                    TargetExternalUserId = epicAccountId
++                };
++
++                var productUserId = ConnectInterface.GetExternalAccountMapping(ref mappingOptions);
++
++                if (productUserId != null && productUserId.IsValid())
++                    productUserIds.Add(productUserId.ToString());
++            }
++        }
++
++        return productUserIds;
++    }
++
++    internal async Task<EpicAccountId> GetEpicAccountIdAsync(ProductUserId productUserId)
+     {
++        await MainThread.SwitchAsync();
++
++        if (Runtime.IsShutdown)
++            return null;
++
+         var tcs = new TaskCompletionSource<EpicAccountId>(TaskCreationOptions.RunContinuationsAsynchronously);
+ 
+         var options = new QueryProductUserIdMappingsOptions
+@@ -168,6 +257,6 @@ internal class EOSConnect : EOSInterface
+             tcs.TrySetResult(epicAccountId != null && epicAccountId.IsValid() ? epicAccountId : null);
+         });
+ 
+-        return tcs.Task;
++        return await tcs.Task;
+     }
+ }
+\ No newline at end of file
+diff --git a/EpicSupport/Layer/EOSRuntime.cs b/EpicSupport/Layer/EOSRuntime.cs
+index 3b8ca32f..c9fd4229 100644
+--- a/EpicSupport/Layer/EOSRuntime.cs
++++ b/EpicSupport/Layer/EOSRuntime.cs
+@@ -1,4 +1,6 @@
+-﻿namespace MarrowFusion.Epic;
++﻿using MarrowFusion.Epic.Utilities;
++
++namespace MarrowFusion.Epic;
+ 
+ internal class EOSRuntime
+ {
+@@ -12,54 +14,67 @@ internal class EOSRuntime
+     internal EOSSanctions Sanctions { get; private set; }
+     internal EOSReports Reports { get; private set; }
+ 
++    /// <summary>
++    /// Whether the platform has been released. The SDK must not be called after this, as doing so would crash the game.
++    /// </summary>
++    internal bool IsShutdown { get; private set; }
++
+     internal async Task<bool> InitializeAsync()
+     {
++        await MainThread.SwitchAsync();
++
+         Platform = new EOSPlatform();
+ 
+-        if (!await Platform.InitializeAsync())
++        if (!await InitializeAsync(Platform))
+             return false;
+         
+         Auth = new EOSAuth(this, Platform.PlatformInterface.GetAuthInterface());
+         
+-        if (!await Auth.InitializeAsync())
++        if (!await InitializeAsync(Auth))
+             return false;
+         
+         UserInfo = new EOSUserInfo(this, Platform.PlatformInterface.GetUserInfoInterface(), Auth.LocalAccountId);
+         
+-        if (!await UserInfo.InitializeAsync())
++        if (!await InitializeAsync(UserInfo))
+             return false;
+         
+         Friends = new EOSFriends(this, Platform.PlatformInterface.GetFriendsInterface(), Auth.LocalAccountId);
+         
+-        if (!await Friends.InitializeAsync())
++        if (!await InitializeAsync(Friends))
+             return false;
+ 
+         Connect = new EOSConnect(this, Platform.PlatformInterface.GetConnectInterface());
+ 
+-        if (!await Connect.InitializeAsync())
++        if (!await InitializeAsync(Connect))
+             return false;
+ 
+         P2P = new EOSP2P(this, Platform.PlatformInterface.GetP2PInterface(), Connect.LocalUserId);
+ 
+-        if (!await P2P.InitializeAsync())
++        if (!await InitializeAsync(P2P))
+             return false;
+ 
+         Lobby = new EOSLobby(this, Platform.PlatformInterface.GetLobbyInterface(), Connect.LocalUserId);
+ 
+-        if (!await Lobby.InitializeAsync())
++        if (!await InitializeAsync(Lobby))
+             return false;
+         
+         Sanctions = new EOSSanctions(this, Platform.PlatformInterface.GetSanctionsInterface(), Connect.LocalUserId);
+         
+-        if (!await Sanctions.InitializeAsync())
++        if (!await InitializeAsync(Sanctions))
+             return false;
+         
+         Reports = new EOSReports(this, Platform.PlatformInterface.GetReportsInterface(), Connect.LocalUserId);
+         
+-        if (!await Reports.InitializeAsync())
+-            return false;
++        return await InitializeAsync(Reports);
++    }
+ 
+-        return true;
++    private static async Task<bool> InitializeAsync(EOSInterface eosInterface)
++    {
++        bool result = await eosInterface.InitializeAsync();
++
++        await MainThread.SwitchAsync();
++
++        return result;
+     }
+     
+     internal void Tick()
+@@ -77,6 +92,9 @@ internal class EOSRuntime
+ 
+     internal void Shutdown()
+     {
++        if (IsShutdown)
++            return;
++
+         Reports?.Shutdown();
+         Sanctions?.Shutdown();
+         Lobby?.Shutdown();
+@@ -86,5 +104,7 @@ internal class EOSRuntime
+         UserInfo?.Shutdown();
+         Auth?.Shutdown();
+         Platform?.Shutdown();
++
++        IsShutdown = true;
+     }
+ }
+\ No newline at end of file
+diff --git a/EpicSupport/Layer/EpicGamesNetworkLayer.cs b/EpicSupport/Layer/EpicGamesNetworkLayer.cs
+index cd7bbe9e..27508215 100644
+--- a/EpicSupport/Layer/EpicGamesNetworkLayer.cs
++++ b/EpicSupport/Layer/EpicGamesNetworkLayer.cs
+@@ -21,17 +21,21 @@ public class EpicGamesNetworkLayer : NetworkLayer
+ 
+     public override bool IsClientConnected => Runtime?.P2P?.Client?.IsConnected ?? false;
+ 
+-    public override ClientPlatformID? ClientID => new(ClientProductUserId?.ToString());
++    public override ClientPlatformID? ClientID => _clientID;
+ 
+     public override ServerID ConnectedServerID => _connectedServerID;
+ 
+     public override NetworkLobby Lobby => Runtime?.Lobby?.CurrentLobby;
+ 
+     public override Matchmaker Matchmaker => _matchmaker;
++
++    public override bool IsFriendsListSupported => true;
+     
+     public EpicAccountId ClientEpicAccountId { get; private set; }
+     public ProductUserId ClientProductUserId { get; private set; }
+     
++    private ClientPlatformID? _clientID = null;
++
+     private ServerID _runningServerID = ServerID.Empty;
+     private ServerID _connectedServerID = ServerID.Empty;
+ 
+@@ -73,6 +77,8 @@ public class EpicGamesNetworkLayer : NetworkLayer
+         Runtime.P2P.Sender.SendToServer(message, channel);
+     }
+ 
++    public override bool IsFriend(ClientPlatformID client) => client == ClientID || (Runtime?.Friends?.IsFriend(client.Value) ?? false);
++
+     protected override async Task<bool> TryLogInAsync(CancellationToken cancellationToken)
+     {
+         var loadResourcesTask = await ThreadHelper.RunOnMainThreadAsTask(EpicResourceManager.TryLoadResources);
+@@ -84,33 +90,64 @@ public class EpicGamesNetworkLayer : NetworkLayer
+ 
+         Runtime = new EOSRuntime();
+ 
+-        Task<bool> initializationTask = null;
++        bool initialized = false;
+ 
+-        await ThreadHelper.RunOnMainThreadAsTask(() =>
++        try
+         {
+-            initializationTask = Runtime.InitializeAsync();
+-        });
++            initialized = await Runtime.InitializeAsync();
++        }
++        finally
++        {
++            // Otherwise every failed attempt would leave another platform running
++            if (!initialized)
++            {
++                await ShutdownRuntimeAsync();
++            }
++        }
+ 
+-        return await initializationTask;
++        return initialized;
++    }
++
++    private async Task ShutdownRuntimeAsync()
++    {
++        await MainThread.SwitchAsync();
++
++        Runtime?.Shutdown();
++        Runtime = null;
+     }
+ 
+     protected override async Task<bool> TryLogOutAsync(CancellationToken cancellationToken)
+     {
+-        await ThreadHelper.RunOnMainThreadAsTask(() =>
+-        {
+-            Runtime.Shutdown();
+-        });
++        await WaitForLobbyDestroyAsync(cancellationToken);
++
++        await ShutdownRuntimeAsync();
+         
+         return true;
+     }
+ 
+-    protected override async Task<bool> TryStartServerAsync(CancellationToken cancellationToken)
++    // Requests are dropped once the platform is released, which would leave the lobby listed until Epic times it out
++    private async Task WaitForLobbyDestroyAsync(CancellationToken cancellationToken)
+     {
+-        await ThreadHelper.RunOnMainThreadAsTask(() =>
++        const int delay = 50;
++        const int maxDelay = 3000;
++
++        for (int waited = 0; waited < maxDelay && !cancellationToken.IsCancellationRequested; waited += delay)
+         {
+-            Runtime.Lobby.Create();
+-            Runtime.P2P.Server.Start();
+-        });
++            if (Runtime?.Lobby == null || !Runtime.Lobby.IsDestroyPending)
++            {
++                return;
++            }
++
++            await Task.Delay(delay, CancellationToken.None);
++        }
++    }
++
++    protected override async Task<bool> TryStartServerAsync(CancellationToken cancellationToken)
++    {
++        await MainThread.SwitchAsync();
++
++        Runtime.P2P.Server.Start();
++        Runtime.Lobby.Create();
+         
+         _runningServerID = new ServerID(ClientProductUserId.ToString());
+ 
+@@ -134,22 +171,20 @@ public class EpicGamesNetworkLayer : NetworkLayer
+ 
+     protected override async Task<bool> TryDisconnectClientAsync(ClientPlatformID client, CancellationToken cancellationToken)
+     {
+-        ProductUserId targetUserId = ProductUserId.FromString(client.ToString());
++        await MainThread.SwitchAsync();
+ 
+-        var server = Runtime.P2P.Server;
+-        
+-        await ThreadHelper.RunOnMainThreadAsTask(() => server.DisconnectPeer(targetUserId));
++        Runtime.P2P.Server.DisconnectPeer(ProductUserId.FromString(client.ToString()));
+         
+         return true;
+     }
+ 
+     protected override async Task<bool> TryConnectToServerAsync(ServerID server, CancellationToken cancellationToken)
+     {
+-        ProductUserId serverUserId = ProductUserId.FromString(server.ToString());
+-        
++        await MainThread.SwitchAsync();
++
+         var client = Runtime.P2P.Client;
+-        
+-        await ThreadHelper.RunOnMainThreadAsTask(() => client.Connect(serverUserId));
++
++        client.Connect(ProductUserId.FromString(server.ToString()));
+ 
+         while (client.IsConnecting)
+         {
+@@ -169,7 +204,7 @@ public class EpicGamesNetworkLayer : NetworkLayer
+ 
+         if (cancellationToken.IsCancellationRequested)
+         {
+-            client.Disconnect();
++            await ThreadHelper.RunOnMainThreadAsTask(client.Disconnect);
+             return false;
+         }
+         
+@@ -180,17 +215,7 @@ public class EpicGamesNetworkLayer : NetworkLayer
+ 
+     protected override async Task<bool> TryDisconnectFromServerAsync(CancellationToken cancellationToken)
+     {
+-        var client = Runtime.P2P.Client;
+-        
+-        if (client.IsConnected)
+-        {
+-            await ThreadHelper.RunOnMainThreadAsTask(client.Disconnect);
+-        }
+-        
+-        while (client.IsConnected)
+-        {
+-            await Task.Delay(50, CancellationToken.None);
+-        }
++        await ThreadHelper.RunOnMainThreadAsTask(Runtime.P2P.Client.Disconnect);
+         
+         _connectedServerID = ServerID.Empty;
+ 
+@@ -199,22 +224,22 @@ public class EpicGamesNetworkLayer : NetworkLayer
+ 
+     protected override async Task<string> TryGetLocalUsernameAsync()
+     {
+-        var task = await ThreadHelper.RunOnMainThreadAsTask(() => Runtime.UserInfo.GetDisplayNameAsync(ClientEpicAccountId));
+-
+-        return await task;
++        return await Runtime.UserInfo.GetDisplayNameAsync(ClientEpicAccountId);
+     }
+ 
+     protected override async Task<string> TryGetClientUsernameAsync(ClientPlatformID client)
+     {
+-        var task = await ThreadHelper.RunOnMainThreadAsTask(() => Runtime.UserInfo.GetDisplayNameAsync(ProductUserId.FromString(client.ToString())));
++        await MainThread.SwitchAsync();
+ 
+-        return await task;
++        return await Runtime.UserInfo.GetDisplayNameAsync(ProductUserId.FromString(client.ToString()));
+     }
+ 
+     protected override void OnInitialize()
+     {
+         ClientEpicAccountId = Runtime.Auth.LocalAccountId;
+         ClientProductUserId = Runtime.Connect.LocalUserId;
++
++        _clientID = new ClientPlatformID(ClientProductUserId.ToString());
+         
+         EpicModule.Logger.Log($"{Platform} initialized with ProductUserId {ClientID}!");
+ 
+@@ -224,6 +249,10 @@ public class EpicGamesNetworkLayer : NetworkLayer
+     protected override void OnDeinitialize()
+     {
+         _matchmaker = null;
++
++        _clientID = null;
++        ClientEpicAccountId = null;
++        ClientProductUserId = null;
+     }
+ 
+     protected override void OnTick()
+diff --git a/EpicSupport/Layer/Friends/EOSFriends.cs b/EpicSupport/Layer/Friends/EOSFriends.cs
+index eb70b3cd..2dcfbd5b 100644
+--- a/EpicSupport/Layer/Friends/EOSFriends.cs
++++ b/EpicSupport/Layer/Friends/EOSFriends.cs
+@@ -1,15 +1,28 @@
+-﻿using Epic.OnlineServices;
++using System.Diagnostics;
++
++using Epic.OnlineServices;
+ using Epic.OnlineServices.Friends;
++using MarrowFusion.Epic.Utilities;
+ 
+ namespace MarrowFusion.Epic;
+ 
+ internal class EOSFriends : EOSInterface
+ {
++    // A friend only gets a product user ID once they first log into Fusion, so the list has to be checked again over time
++    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(2);
++
+     internal EOSRuntime Runtime;
+     internal FriendsInterface FriendsInterface;
+     internal EpicAccountId LocalAccountId;
+-    
+-    private List<EpicAccountId> friendsList = new();
++
++    // The product user IDs of every friend. Replaced instead of modified, so it can be read from any thread.
++    private volatile HashSet<string> friendIds = new();
++
++    private ulong friendsUpdateId = Common.INVALID_NOTIFICATIONID;
++
++    private readonly Stopwatch refreshTimer = new();
++    private bool isRefreshing;
++    private bool isRefreshRequested = true;
+     
+     internal EOSFriends(EOSRuntime eosRuntime, FriendsInterface friendsInterface, EpicAccountId localAccountId)
+     {
+@@ -18,17 +31,90 @@ internal class EOSFriends : EOSInterface
+         LocalAccountId = localAccountId;
+     }
+ 
+-    internal override async Task<bool> InitializeAsync()
++    internal override Task<bool> InitializeAsync()
+     {
+-        friendsList = await GetFriendsListAsync();
+-        
+-        return true;
++        var updateOptions = new AddNotifyFriendsUpdateOptions();
++
++        friendsUpdateId = FriendsInterface.AddNotifyFriendsUpdate(ref updateOptions, null, (ref OnFriendsUpdateInfo info) =>
++        {
++            isRefreshRequested = true;
++        });
++
++        return Task.FromResult(true);
+     }
+ 
+-    internal async Task<List<EpicAccountId>> GetFriendsListAsync()
++    internal override void Tick()
+     {
+-        friendsList = new List<EpicAccountId>();
+-        
++        // The product user IDs can't be found until the local user has connected
++        if (isRefreshing || Runtime.Connect?.LocalUserId == null)
++        {
++            return;
++        }
++
++        if (!isRefreshRequested && refreshTimer.Elapsed < RefreshInterval)
++        {
++            return;
++        }
++
++        isRefreshing = true;
++        isRefreshRequested = false;
++
++        refreshTimer.Restart();
++
++        _ = RefreshAsync();
++    }
++
++    internal override void Shutdown()
++    {
++        if (friendsUpdateId == Common.INVALID_NOTIFICATIONID)
++        {
++            return;
++        }
++
++        FriendsInterface.RemoveNotifyFriendsUpdate(friendsUpdateId);
++        friendsUpdateId = Common.INVALID_NOTIFICATIONID;
++    }
++
++    internal bool IsFriend(string productUserId) => productUserId != null && friendIds.Contains(productUserId);
++
++    private async Task RefreshAsync()
++    {
++        try
++        {
++            var accountIds = await GetFriendAccountIdsAsync();
++
++            // Keep the existing list if the request failed
++            if (accountIds == null)
++            {
++                return;
++            }
++
++            var productUserIds = await Runtime.Connect.GetProductUserIdsAsync(accountIds);
++
++            if (productUserIds != null)
++            {
++                friendIds = productUserIds;
++            }
++        }
++        catch (Exception ex)
++        {
++            EpicModule.Logger.LogException("refreshing Epic friends", ex);
++        }
++        finally
++        {
++            isRefreshing = false;
++        }
++    }
++
++    private async Task<List<string>> GetFriendAccountIdsAsync()
++    {
++        await MainThread.SwitchAsync();
++
++        if (Runtime.IsShutdown)
++        {
++            return null;
++        }
++
+         var tcs = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+         
+         var queryOptions = new QueryFriendsOptions
+@@ -42,12 +128,21 @@ internal class EOSFriends : EOSInterface
+         });
+         
+         Result result = await tcs.Task;
++
++        await MainThread.SwitchAsync();
++
++        if (Runtime.IsShutdown)
++        {
++            return null;
++        }
+         
+         if (result != Result.Success)
+         {
+             EpicModule.Logger.Error($"Failed to query friends list: {result}");
+-            return friendsList;
++            return null;
+         }
++
++        var accountIds = new List<string>();
+         
+         var countOptions = new GetFriendsCountOptions
+         {
+@@ -76,14 +171,9 @@ internal class EOSFriends : EOSInterface
+             };
+ 
+             if (FriendsInterface.GetStatus(ref statusOptions) == FriendsStatus.Friends)
+-                friendsList.Add(friendId);
++                accountIds.Add(friendId.ToString());
+         }
+         
+-        return friendsList;
+-    }
+-    
+-    internal async Task<bool> IsFriendAsync(EpicAccountId accountId)
+-    {
+-        return friendsList.Contains(accountId);
++        return accountIds;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/Lobby/EOSLobby.cs b/EpicSupport/Layer/Lobby/EOSLobby.cs
+index 85cfe7d1..adfcb27b 100644
+--- a/EpicSupport/Layer/Lobby/EOSLobby.cs
++++ b/EpicSupport/Layer/Lobby/EOSLobby.cs
+@@ -1,4 +1,6 @@
+-﻿using Epic.OnlineServices;
++using System.Diagnostics;
++
++using Epic.OnlineServices;
+ using Epic.OnlineServices.Lobby;
+ using LabFusion.Network;
+ 
+@@ -6,11 +8,26 @@ namespace MarrowFusion.Epic;
+ 
+ internal class EOSLobby : EOSInterface
+ {
++    private const int MaxCreateAttempts = 5;
++
++    private static readonly TimeSpan UpdateRetryDelay = TimeSpan.FromSeconds(5);
++
+     internal EOSRuntime Runtime;
+     internal LobbyInterface LobbyInterface;
+     internal ProductUserId LocalUserId;
+     
+     internal EpicLobby CurrentLobby;
++
++    private string currentLobbyId;
++
++    // Increased whenever a lobby is created or destroyed, so that callbacks for an old lobby can be recognized
++    private int generation;
++
++    private int pendingDestroys;
++    internal bool IsDestroyPending => pendingDestroys > 0;
++
++    private bool isUpdating;
++    private readonly Stopwatch updateRetryTimer = new();
+     
+     internal EOSLobby(EOSRuntime eosRuntime, LobbyInterface lobbyInterface, ProductUserId localUserId)
+     {
+@@ -18,8 +35,26 @@ internal class EOSLobby : EOSInterface
+         LobbyInterface = lobbyInterface;
+         LocalUserId = localUserId;
+     }
++
++    internal override void Tick()
++    {
++        FlushAttributes();
++    }
++
++    internal override void Shutdown()
++    {
++        Destroy();
++    }
+     
+     internal void Create()
++    {
++        // Only one lobby can be advertised at a time
++        Destroy();
++
++        Create(generation, 1);
++    }
++
++    private void Create(int createGeneration, int attempt)
+     {
+         var createOptions = new CreateLobbyOptions
+         {
+@@ -37,18 +72,33 @@ internal class EOSLobby : EOSInterface
+         
+         LobbyInterface.CreateLobby(ref createOptions, null, (ref CreateLobbyCallbackInfo info) =>
+         {
++            bool isOutdated = createGeneration != generation;
++
+             // Frequently happens when the game freezes during level reload
+-            if (info.ResultCode == Result.TimedOut)
++            if (info.ResultCode == Result.TimedOut && !isOutdated && attempt < MaxCreateAttempts)
+             {
+                 EpicModule.Logger.Warn("Lobby creation timed out, retrying...");
+-                Create();
++                Create(createGeneration, attempt + 1);
+                 return;
+             }
+             
+             if (info.ResultCode != Result.Success)
+             {
+                 EpicModule.Logger.Error($"Failed to create EOS lobby: {info.ResultCode}");
+-                NetworkManager.DisconnectClientAndServer();
++
++                if (!isOutdated)
++                {
++                    NetworkManager.DisconnectClientAndServer();
++                }
++
++                return;
++            }
++
++            // The server was stopped before the lobby finished creating.
++            // Without this the lobby would stay in the server browser with nothing behind it.
++            if (isOutdated)
++            {
++                DestroyById(info.LobbyId);
+                 return;
+             }
+             
+@@ -62,126 +112,152 @@ internal class EOSLobby : EOSInterface
+             if (result != Result.Success || lobbyDetails == null)
+             {
+                 EpicModule.Logger.Error($"Failed to copy lobby details handle: {result}");
++                DestroyById(info.LobbyId);
+                 NetworkManager.DisconnectClientAndServer();
+                 return;
+             }
+             
++            currentLobbyId = info.LobbyId;
+             CurrentLobby = new EpicLobby(Runtime, lobbyDetails, LocalUserId);
++
++            // Any metadata written before this point had no lobby to go to
++            LobbyMetadataManager.SetDirty();
+         });
+     }
+ 
+-    private bool destroyLobbyPending;
+     internal void Destroy()
+     {
+-        if (destroyLobbyPending)
+-            return;
+-        
+-        if (CurrentLobby == null)
+-        {
+-            EpicModule.Logger.Warn("No current lobby to destroy");
+-            return;
+-        }
+-        
+-        if (CurrentLobby.Owner != LocalUserId)
+-        {
+-            EpicModule.Logger.Warn("Cannot destroy lobby, not the owner");
+-            return;
+-        }
+-        
+-        var copyInfoOptions = new LobbyDetailsCopyInfoOptions();
+-        
+-        var copyInfoResult = CurrentLobby.LobbyDetails.CopyInfo(ref copyInfoOptions, out var lobbyInfo);
+-        if (copyInfoResult != Result.Success || lobbyInfo == null)
++        generation++;
++
++        var lobby = CurrentLobby;
++        var lobbyId = currentLobbyId;
++
++        CurrentLobby = null;
++        currentLobbyId = null;
++
++        updateRetryTimer.Reset();
++
++        if (lobby == null)
+         {
+-            EpicModule.Logger.Error($"Failed to copy lobby info: {copyInfoResult}");
+             return;
+         }
+-        
+-        destroyLobbyPending = true;
+ 
++        lobby.Dispose();
++
++        DestroyById(lobbyId);
++    }
++
++    private void DestroyById(string lobbyId)
++    {
+         var destroyOptions = new DestroyLobbyOptions
+         {
+             LocalUserId = LocalUserId,
+-            LobbyId = lobbyInfo.Value.LobbyId,
++            LobbyId = lobbyId,
+         };
++
++        pendingDestroys++;
+             
+         LobbyInterface.DestroyLobby(ref destroyOptions, null, (ref DestroyLobbyCallbackInfo info) =>
+         {
+-            if (info.ResultCode == Result.AlreadyPending)
+-            {
+-                EpicModule.Logger.Warn("Lobby destruction already pending, waiting for completion...");
+-                return;
+-            }
+-            
+-            if (info.ResultCode != Result.Success && info.ResultCode != Result.NotFound)
++            pendingDestroys--;
++
++            if (info.ResultCode != Result.Success && info.ResultCode != Result.NotFound && info.ResultCode != Result.AlreadyPending)
+             {
+                 EpicModule.Logger.Error($"Failed to destroy lobby: {info.ResultCode}");
+-                destroyLobbyPending = false;
+-                return;
+             }
+-            
+-            CurrentLobby = null;
+-            destroyLobbyPending = false;
+         });
+     }
+-    
+-    internal bool SetAttribute(LobbyDetails lobbyDetails, string key, string value)
++
++    private void FlushAttributes()
+     {
+-        var copyInfoOptions = new LobbyDetailsCopyInfoOptions();
+-        
+-        var copyInfoResult = lobbyDetails.CopyInfo(ref copyInfoOptions, out var lobbyInfo);
+-        if (copyInfoResult != Result.Success || lobbyInfo == null)
++        var lobby = CurrentLobby;
++
++        if (isUpdating || lobby == null || !lobby.PendingAttributes.HasPending)
+         {
+-            EpicModule.Logger.Error($"Failed to copy lobby info: {copyInfoResult}");
+-            return false;
++            return;
+         }
+-        
++
++        if (updateRetryTimer.IsRunning && updateRetryTimer.Elapsed < UpdateRetryDelay)
++        {
++            return;
++        }
++
++        updateRetryTimer.Reset();
++
++        var attributes = lobby.PendingAttributes.Take();
++
++        if (!TrySendAttributes(lobby, attributes))
++        {
++            RetryAttributes(lobby, attributes);
++        }
++    }
++
++    private void RetryAttributes(EpicLobby lobby, Dictionary<string, string> attributes)
++    {
++        if (lobby != CurrentLobby)
++        {
++            return;
++        }
++
++        lobby.PendingAttributes.Restore(attributes);
++        updateRetryTimer.Restart();
++    }
++
++    private bool TrySendAttributes(EpicLobby lobby, Dictionary<string, string> attributes)
++    {
+         var lobbyModificationOptions = new UpdateLobbyModificationOptions
+         {
+-            LobbyId = lobbyInfo.Value.LobbyId,
++            LobbyId = currentLobbyId,
+             LocalUserId = LocalUserId,
+         };
+         
+-        var updateLobbyModificationResult = LobbyInterface.UpdateLobbyModification(ref lobbyModificationOptions, out var modification);
+-        if (updateLobbyModificationResult != Result.Success || modification == null)
++        var modificationResult = LobbyInterface.UpdateLobbyModification(ref lobbyModificationOptions, out var modification);
++        if (modificationResult != Result.Success || modification == null)
+         {
+-            EpicModule.Logger.Error($"Failed to create lobby modification: {updateLobbyModificationResult}");
++            EpicModule.Logger.Error($"Failed to create lobby modification: {modificationResult}");
+             modification?.Release();
+             return false;
+         }
+-        
+-        var attributeData = new AttributeData
+-        {
+-            Key = key,
+-            Value = new AttributeDataValue { AsUtf8 = value }
+-        };
+-        var addAttributeOptions = new LobbyModificationAddAttributeOptions
+-        {
+-            Attribute = attributeData,
+-            Visibility = LobbyAttributeVisibility.Public
+-        };
+ 
+-        var addAttributeResult = modification.AddAttribute(ref addAttributeOptions);
+-        if (addAttributeResult != Result.Success)
++        foreach (var pair in attributes)
+         {
+-            EpicModule.Logger.Error($"Failed to add attribute '{key}': {addAttributeResult}");
+-            modification.Release();
+-            return false;
++            var addAttributeOptions = new LobbyModificationAddAttributeOptions
++            {
++                Attribute = new AttributeData
++                {
++                    Key = pair.Key,
++                    Value = new AttributeDataValue { AsUtf8 = pair.Value }
++                },
++                Visibility = LobbyAttributeVisibility.Public
++            };
++
++            // Retrying wouldn't change the outcome, so a rejected attribute is skipped to let the others through
++            var addAttributeResult = modification.AddAttribute(ref addAttributeOptions);
++            if (addAttributeResult != Result.Success)
++            {
++                EpicModule.Logger.Error($"Failed to add attribute '{pair.Key}' ({pair.Value.Length} characters): {addAttributeResult}");
++            }
+         }
+         
+         var updateLobbyOptions = new UpdateLobbyOptions
+         {
+             LobbyModificationHandle = modification
+         };
++
++        isUpdating = true;
+         
+         LobbyInterface.UpdateLobby(ref updateLobbyOptions, null, (ref UpdateLobbyCallbackInfo info) =>
+         {
+-            if (info.ResultCode != Result.Success && info.ResultCode != Result.NotFound && info.ResultCode != Result.UnexpectedError)
++            isUpdating = false;
++            modification.Release();
++
++            if (info.ResultCode is Result.Success or Result.NoChange or Result.NotFound)
+             {
+-                EpicModule.Logger.Error($"Failed to update lobby attribute '{key}': {info.ResultCode}");
++                return;
+             }
+-            
+-            modification.Release();
++
++            EpicModule.Logger.Warn($"Failed to update lobby attributes: {info.ResultCode}");
++            RetryAttributes(lobby, attributes);
+         });
+         
+         return true;
+@@ -189,6 +265,11 @@ internal class EOSLobby : EOSInterface
+     
+     internal string GetAttribute(LobbyDetails lobbyDetails, string key)
+     {
++        if (lobbyDetails == null)
++        {
++            return string.Empty;
++        }
++
+         var copyAttributeOptions = new LobbyDetailsCopyAttributeByKeyOptions
+         {
+             AttrKey = key
+@@ -202,4 +283,4 @@ internal class EOSLobby : EOSInterface
+         
+         return string.Empty;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/Lobby/EpicLobby.cs b/EpicSupport/Layer/Lobby/EpicLobby.cs
+index 05c22692..2a7b55f9 100644
+--- a/EpicSupport/Layer/Lobby/EpicLobby.cs
++++ b/EpicSupport/Layer/Lobby/EpicLobby.cs
+@@ -1,4 +1,4 @@
+-﻿using Epic.OnlineServices;
++using Epic.OnlineServices;
+ using Epic.OnlineServices.Lobby;
+ using LabFusion.Network;
+ 
+@@ -9,6 +9,11 @@ internal class EpicLobby : NetworkLobby
+     internal EOSRuntime Runtime;
+     internal LobbyDetails LobbyDetails;
+     internal ProductUserId Owner;
++
++    /// <summary>
++    /// The attributes waiting to be sent by <see cref="EOSLobby"/>. Only used for the local lobby.
++    /// </summary>
++    internal readonly PendingAttributes PendingAttributes = new();
+     
+     internal EpicLobby(EOSRuntime runtime, LobbyDetails lobbyDetails, ProductUserId owner)
+     {
+@@ -19,12 +24,7 @@ internal class EpicLobby : NetworkLobby
+ 
+     protected override ServerID OnGetServerID() => new(Owner.ToString());
+ 
+-    protected override void OnSetMetadata(string key, string value)
+-    {
+-        value ??= string.Empty;
+-
+-        Runtime.Lobby.SetAttribute(LobbyDetails, key, value);
+-    }
++    protected override void OnSetMetadata(string key, string value) => PendingAttributes.Set(key, value ?? string.Empty);
+ 
+     protected override string OnGetMetadata(string key) => Runtime.Lobby.GetAttribute(LobbyDetails, key);
+ 
+@@ -33,4 +33,4 @@ internal class EpicLobby : NetworkLobby
+         LobbyDetails?.Release();
+         LobbyDetails = null;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/Lobby/EpicLobbyQuery.cs b/EpicSupport/Layer/Lobby/EpicLobbyQuery.cs
+index fdae99a2..68fc4b42 100644
+--- a/EpicSupport/Layer/Lobby/EpicLobbyQuery.cs
++++ b/EpicSupport/Layer/Lobby/EpicLobbyQuery.cs
+@@ -1,69 +1,55 @@
+-﻿using Epic.OnlineServices;
++using Epic.OnlineServices;
+ using Epic.OnlineServices.Lobby;
+ 
+ using LabFusion.Network;
+ 
+ namespace MarrowFusion.Epic;
+ 
+-internal struct EpicLobbyQuery : ILobbyQuery
++/// <summary>
++/// Records the parameters of a search. The search itself is created by <see cref="EpicMatchmaker"/> on the main thread,
++/// because queries are also built from background threads when joining with a code.
++/// </summary>
++internal class EpicLobbyQuery : ILobbyQuery
+ {
+-    public LobbySearch LobbySearch { get; set; }
++    private readonly List<(string Key, string Value, ComparisonOp Comparison)> _parameters = new();
+ 
+-    public EpicLobbyQuery(LobbySearch lobbySearch)
++    public ILobbyQuery WithEqual(string key, string value)
+     {
+-        LobbySearch = lobbySearch;
++        _parameters.Add((key, value ?? string.Empty, ComparisonOp.Equal));
++
++        return this;
+     }
+ 
+-    public readonly ILobbyQuery WithEqual(string key, string value)
++    public ILobbyQuery WithComparison(string key, int value, LobbyQueryComparison comparison)
+     {
+-        var attributeData = new AttributeData()
+-        {
+-            Key = key,
+-            Value = new AttributeDataValue()
+-            {
+-                AsUtf8 = value,
+-            },
+-        };
+-
+-        var setParameterOptions = new LobbySearchSetParameterOptions()
+-        {
+-            Parameter = attributeData,
+-            ComparisonOp = ComparisonOp.Equal,
+-        };
+-
+-        var result = LobbySearch.SetParameter(ref setParameterOptions);
+-        if (result != Result.Success)
+-        {
+-            EpicModule.Logger.Error($"Failed to set lobby query: {result}");
+-        }
++        _parameters.Add((key, value.ToString(), GetEOSLobbyComparison(comparison)));
+ 
+         return this;
+     }
+ 
+-    public readonly ILobbyQuery WithComparison(string key, int value, LobbyQueryComparison comparison)
++    internal void Apply(LobbySearch lobbySearch)
+     {
+-        var attributeData = new AttributeData()
++        foreach (var (key, value, comparison) in _parameters)
+         {
+-            Key = key,
+-            Value = new AttributeDataValue()
++            var setParameterOptions = new LobbySearchSetParameterOptions()
+             {
+-                AsUtf8 = value.ToString(),
+-            },
+-        };
+-
+-        var setParameterOptions = new LobbySearchSetParameterOptions()
+-        {
+-            Parameter = attributeData,
+-            ComparisonOp = GetEOSLobbyComparison(comparison),
+-        };
++                Parameter = new AttributeData()
++                {
++                    Key = key,
++                    Value = new AttributeDataValue()
++                    {
++                        AsUtf8 = value,
++                    },
++                },
++                ComparisonOp = comparison,
++            };
+ 
+-        var result = LobbySearch.SetParameter(ref setParameterOptions);
+-        if (result != Result.Success)
+-        {
+-            EpicModule.Logger.Error($"Failed to set lobby query: {result}");
++            var result = lobbySearch.SetParameter(ref setParameterOptions);
++            if (result != Result.Success)
++            {
++                EpicModule.Logger.Error($"Failed to set lobby query '{key}': {result}");
++            }
+         }
+-
+-        return this;
+     }
+ 
+     private static ComparisonOp GetEOSLobbyComparison(LobbyQueryComparison comparison)
+@@ -78,4 +64,4 @@ internal struct EpicLobbyQuery : ILobbyQuery
+             _ => ComparisonOp.Equal,
+         };
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/Lobby/EpicMatchmaker.cs b/EpicSupport/Layer/Lobby/EpicMatchmaker.cs
+index df396b83..3725cafd 100644
+--- a/EpicSupport/Layer/Lobby/EpicMatchmaker.cs
++++ b/EpicSupport/Layer/Lobby/EpicMatchmaker.cs
+@@ -1,12 +1,15 @@
+-﻿using Epic.OnlineServices;
++using Epic.OnlineServices;
+ using Epic.OnlineServices.Lobby;
+ using LabFusion.Network;
+-using LabFusion.Utilities;
++using MarrowFusion.Epic.Utilities;
+ 
+ namespace MarrowFusion.Epic;
+ 
+ internal class EpicMatchmaker : Matchmaker
+ {
++    // The highest amount that Epic allows
++    private const uint MaxResults = 200;
++
+     internal EOSRuntime Runtime;
+     
+     internal EpicMatchmaker(EOSRuntime runtime)
+@@ -14,22 +17,7 @@ internal class EpicMatchmaker : Matchmaker
+         Runtime = runtime;
+     }
+     
+-    public override ILobbyQuery CreateQuery()
+-    {
+-        var searchOptions = new CreateLobbySearchOptions()
+-        {
+-            MaxResults = 200,
+-        };
+-
+-        var result = Runtime.Lobby.LobbyInterface.CreateLobbySearch(ref searchOptions, out var lobbySearch);
+-        if (result != Result.Success || lobbySearch == null)
+-        {
+-            EpicModule.Logger.Error($"Failed to create lobby search: {result}");
+-            return null;
+-        }
+-
+-        return new EpicLobbyQuery(lobbySearch);
+-    }
++    public override ILobbyQuery CreateQuery() => new EpicLobbyQuery();
+     
+     protected override async Task<MatchmakerResult> TrySearchLobbiesAsync(ILobbyQuery query, CancellationToken cancellationToken)
+     {
+@@ -38,97 +26,137 @@ internal class EpicMatchmaker : Matchmaker
+             throw new ArgumentException(null, nameof(query));
+         }
+ 
+-        var lobbySearch = epicLobbyQuery.LobbySearch;
++        await MainThread.SwitchAsync();
+ 
+-        var tcs = new TaskCompletionSource<Result>();
++        if (Runtime.IsShutdown)
++        {
++            return MatchmakerResult.Failed;
++        }
+ 
+-        var findOptions = new LobbySearchFindOptions()
++        var searchOptions = new CreateLobbySearchOptions()
+         {
+-            LocalUserId = Runtime.Connect.LocalUserId,
++            MaxResults = MaxResults,
+         };
+ 
+-        await ThreadHelper.RunOnMainThreadAsTask(() =>
++        var createResult = Runtime.Lobby.LobbyInterface.CreateLobbySearch(ref searchOptions, out var lobbySearch);
++        if (createResult != Result.Success || lobbySearch == null)
+         {
+-            lobbySearch.Find(ref findOptions, null, (ref LobbySearchFindCallbackInfo info) =>
+-            {
+-                tcs.TrySetResult(info.ResultCode);
+-            });
+-        });
++            EpicModule.Logger.Error($"Failed to create lobby search: {createResult}");
++            return MatchmakerResult.Failed;
++        }
+ 
+-        await using (cancellationToken.Register(() => tcs.TrySetCanceled()))
++        try
+         {
+-            var findResult = await tcs.Task;
++            epicLobbyQuery.Apply(lobbySearch);
+ 
+-            if (findResult != Result.Success)
++            var findResult = await FindAsync(lobbySearch, cancellationToken);
++
++            await MainThread.SwitchAsync();
++
++            if (Runtime.IsShutdown)
++            {
++                return MatchmakerResult.Failed;
++            }
++
++            if (findResult == Result.NotFound)
+             {
+                 return MatchmakerResult.Empty;
+             }
++
++            if (findResult != Result.Success)
++            {
++                EpicModule.Logger.Error($"Failed to search for lobbies: {findResult}");
++                return MatchmakerResult.Failed;
++            }
++
++            return new MatchmakerResult(ReadResults(lobbySearch));
+         }
+-        
+-        var resultSegment = await ThreadHelper.RunOnMainThreadAsTask(() =>
++        finally
+         {
+-            var countOptions = new LobbySearchGetSearchResultCountOptions();
+-            
+-            uint resultCount = lobbySearch.GetSearchResultCount(ref countOptions);
++            // Cancelling the search continues on another thread
++            await MainThread.SwitchAsync();
+ 
+-            if (resultCount <= 0)
++            if (!Runtime.IsShutdown)
+             {
+-                return new ArraySegment<LobbyMetadata>(Array.Empty<LobbyMetadata>());
++                lobbySearch.Release();
+             }
++        }
++    }
+ 
+-            var results = new LobbyMetadata[resultCount];
+-            int validCount = 0;
++    private async Task<Result> FindAsync(LobbySearch lobbySearch, CancellationToken cancellationToken)
++    {
++        var tcs = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+ 
+-            for (uint i = 0; i < resultCount; i++)
++        var findOptions = new LobbySearchFindOptions()
++        {
++            LocalUserId = Runtime.Connect.LocalUserId,
++        };
++
++        lobbySearch.Find(ref findOptions, null, (ref LobbySearchFindCallbackInfo info) =>
++        {
++            tcs.TrySetResult(info.ResultCode);
++        });
++
++        await using (cancellationToken.Register(() => tcs.TrySetCanceled()))
++        {
++            return await tcs.Task;
++        }
++    }
++
++    private ArraySegment<LobbyMetadata> ReadResults(LobbySearch lobbySearch)
++    {
++        var countOptions = new LobbySearchGetSearchResultCountOptions();
++
++        uint resultCount = lobbySearch.GetSearchResultCount(ref countOptions);
++
++        var results = new LobbyMetadata[resultCount];
++        int validCount = 0;
++
++        for (uint i = 0; i < resultCount; i++)
++        {
++            try
+             {
+-                try
++                if (TryReadResult(lobbySearch, i, out var metadata))
+                 {
+-                    var copyOptions = new LobbySearchCopySearchResultByIndexOptions()
+-                    {
+-                        LobbyIndex = i,
+-                    };
+-
+-                    var copyResult = lobbySearch.CopySearchResultByIndex(ref copyOptions, out var lobbyDetails);
+-                    if (copyResult != Result.Success || lobbyDetails == null)
+-                    {
+-                        continue;
+-                    }
+-
+-                    var getLobbyOwnerOptions = new LobbyDetailsGetLobbyOwnerOptions();
+-                    
+-                    var lobbyOwner = lobbyDetails.GetLobbyOwner(ref getLobbyOwnerOptions);
+-                    
+-                    if (lobbyOwner == null || !lobbyOwner.IsValid())
+-                    {
+-                        lobbyDetails.Release();
+-                        continue;
+-                    }
+-                    
+-                    if (lobbyOwner == Runtime.Connect.LocalUserId)
+-                    {
+-                        lobbyDetails.Release();
+-                        continue;
+-                    }
+-
+-                    using var networkLobby = new EpicLobby(Runtime, lobbyDetails, lobbyOwner);
+-
+-                    if (!LobbyMetadata.TryReadFromLobby(networkLobby, out var metadata))
+-                    {
+-                        lobbyDetails.Release();
+-                        continue;
+-                    }
+-
+                     results[validCount++] = metadata;
+                 }
+-                catch (Exception ex)
+-                {
+-                    EpicModule.Logger.LogException("parsing lobby result", ex);
+-                }
+             }
++            catch (Exception ex)
++            {
++                EpicModule.Logger.LogException("parsing lobby result", ex);
++            }
++        }
+ 
+-            return new ArraySegment<LobbyMetadata>(results, 0, validCount);
+-        });
++        return new ArraySegment<LobbyMetadata>(results, 0, validCount);
++    }
++
++    private bool TryReadResult(LobbySearch lobbySearch, uint index, out LobbyMetadata metadata)
++    {
++        metadata = LobbyMetadata.Empty;
++
++        var copyOptions = new LobbySearchCopySearchResultByIndexOptions()
++        {
++            LobbyIndex = index,
++        };
++
++        var copyResult = lobbySearch.CopySearchResultByIndex(ref copyOptions, out var lobbyDetails);
++        if (copyResult != Result.Success || lobbyDetails == null)
++        {
++            return false;
++        }
++
++        var getLobbyOwnerOptions = new LobbyDetailsGetLobbyOwnerOptions();
++
++        var lobbyOwner = lobbyDetails.GetLobbyOwner(ref getLobbyOwnerOptions);
++
++        // Disposing the lobby is what releases the details, so they must not be released anywhere else
++        using var networkLobby = new EpicLobby(Runtime, lobbyDetails, lobbyOwner);
++
++        if (lobbyOwner == null || !lobbyOwner.IsValid() || lobbyOwner == Runtime.Connect.LocalUserId)
++        {
++            return false;
++        }
+ 
+-        return new MatchmakerResult(resultSegment);
++        return LobbyMetadata.TryReadFromLobby(networkLobby, out metadata);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/Lobby/PendingAttributes.cs b/EpicSupport/Layer/Lobby/PendingAttributes.cs
+new file mode 100644
+index 00000000..fccff25a
+--- /dev/null
++++ b/EpicSupport/Layer/Lobby/PendingAttributes.cs
+@@ -0,0 +1,36 @@
++namespace MarrowFusion.Epic;
++
++/// <summary>
++/// Collects lobby attributes so that they can be sent in one update.
++/// Fusion writes around ten keys at a time, and one request for each would quickly run into Epic's rate limits.
++/// </summary>
++internal class PendingAttributes
++{
++    private Dictionary<string, string> _pending = new();
++
++    internal bool HasPending => _pending.Count > 0;
++
++    internal void Set(string key, string value) => _pending[key] = value;
++
++    /// <summary>
++    /// Takes all of the pending attributes.
++    /// </summary>
++    internal Dictionary<string, string> Take()
++    {
++        var taken = _pending;
++        _pending = new Dictionary<string, string>();
++
++        return taken;
++    }
++
++    /// <summary>
++    /// Puts back attributes that failed to send, keeping any newer values.
++    /// </summary>
++    internal void Restore(Dictionary<string, string> attributes)
++    {
++        foreach (var pair in attributes)
++        {
++            _pending.TryAdd(pair.Key, pair.Value);
++        }
++    }
++}
+diff --git a/EpicSupport/Layer/P2P/EOSP2P.cs b/EpicSupport/Layer/P2P/EOSP2P.cs
+index 513b9fbb..3ecb328e 100644
+--- a/EpicSupport/Layer/P2P/EOSP2P.cs
++++ b/EpicSupport/Layer/P2P/EOSP2P.cs
+@@ -1,5 +1,6 @@
+ using Epic.OnlineServices;
+ using Epic.OnlineServices.P2P;
++using LabFusion.Preferences.Client;
+ 
+ namespace MarrowFusion.Epic;
+ 
+@@ -38,19 +39,42 @@ internal class EOSP2P : EOSInterface
+     }
+ 
+     internal override Task<bool> InitializeAsync()
++    {
++        var allowDirectConnections = ClientSettings.EpicDirectConnections;
++
++        ApplyRelayControl(allowDirectConnections.Value);
++        allowDirectConnections.OnValueChanged += ApplyRelayControl;
++
++        return Task.FromResult(true);
++    }
++
++    internal override void Shutdown()
++    {
++        ClientSettings.EpicDirectConnections.OnValueChanged -= ApplyRelayControl;
++
++        Client.Disconnect();
++        Server.Stop();
++    }
++
++    // Only affects new connections.
++    // Relays hide IP addresses from other players, so direct connections have to be opted into.
++    private void ApplyRelayControl(bool allowDirectConnections)
+     {
+         var relayOptions = new SetRelayControlOptions
+         {
+-            RelayControl = RelayControl.ForceRelays
++            RelayControl = allowDirectConnections ? RelayControl.AllowRelays : RelayControl.ForceRelays
+         };
+-        
+-        P2PInterface.SetRelayControl(ref relayOptions);
+ 
+-        return Task.FromResult(true);
++        var result = P2PInterface.SetRelayControl(ref relayOptions);
++        if (result != Result.Success)
++        {
++            EpicModule.Logger.Warn($"Failed to set relay control: {result}");
++        }
+     }
+ 
+     internal override void Tick()
+     {
++        Client.Tick();
+         Receiver.Tick();
+     }
+ }
+\ No newline at end of file
+diff --git a/EpicSupport/Layer/P2P/EOSP2PClient.cs b/EpicSupport/Layer/P2P/EOSP2PClient.cs
+index 6af1fa38..b3161e57 100644
+--- a/EpicSupport/Layer/P2P/EOSP2PClient.cs
++++ b/EpicSupport/Layer/P2P/EOSP2PClient.cs
+@@ -1,4 +1,6 @@
+-﻿using Epic.OnlineServices;
++using System.Diagnostics;
++
++using Epic.OnlineServices;
+ using Epic.OnlineServices.P2P;
+ using LabFusion.Network;
+ 
+@@ -6,14 +8,21 @@ namespace MarrowFusion.Epic;
+ 
+ internal class EOSP2PClient
+ {
++    /// <summary>
++    /// How long to wait for a server to accept the connection. Relayed connections to Quest hosts can take a while.
++    /// </summary>
++    private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(20);
++
+     internal EOSP2P P2P;
+ 
+-    internal bool IsConnecting;
+-    internal bool IsConnected;
++    internal volatile bool IsConnecting;
++    internal volatile bool IsConnected;
+     internal ProductUserId ConnectedUserId;
+     
+     private ulong ConnectionEstablishedId = Common.INVALID_NOTIFICATIONID;
+     private ulong ConnectionClosedId = Common.INVALID_NOTIFICATIONID;
++
++    private readonly Stopwatch connectTimer = new();
+     
+     internal EOSP2PClient(EOSP2P p2p)
+     {
+@@ -22,12 +31,17 @@ internal class EOSP2PClient
+ 
+     internal void Connect(ProductUserId remoteUserId)
+     {
+-        if (!remoteUserId.IsValid())
++        // Clean up a previous connection, otherwise its notifications would leak
++        Disconnect();
++
++        if (remoteUserId == null || !remoteUserId.IsValid())
+             return;
+         
+-        IsConnecting = true;
+         IsConnected = false;
+         ConnectedUserId = remoteUserId;
++        IsConnecting = true;
++
++        connectTimer.Restart();
+ 
+         SubscribeNotifications();
+         
+@@ -35,27 +49,41 @@ internal class EOSP2PClient
+         P2P.Sender.SendEmpty(remoteUserId);
+     }
+ 
++    internal void Tick()
++    {
++        if (!IsConnecting || connectTimer.Elapsed < ConnectTimeout)
++        {
++            return;
++        }
++
++        EpicModule.Logger.Warn("Timed out while connecting to the server.");
++
++        Disconnect();
++    }
++
+     internal void Disconnect()
+     {
+-        if (ConnectedUserId == null || !ConnectedUserId.IsValid())
++        UnsubscribeNotifications();
++
++        var remoteUserId = ConnectedUserId;
++
++        ConnectedUserId = null;
++        IsConnecting = false;
++        IsConnected = false;
++
++        if (remoteUserId == null || !remoteUserId.IsValid())
+             return;
+         
+         var closeOptions = new CloseConnectionOptions
+         {
+             LocalUserId = P2P.LocalUserId,
+-            RemoteUserId = ConnectedUserId,
++            RemoteUserId = remoteUserId,
+             SocketId = P2P.SocketId
+         };
+ 
+         P2P.P2PInterface.CloseConnection(ref closeOptions);
+         
+-        IsConnecting = false;
+-        IsConnected = false;
+-        ConnectedUserId = null;
+-        
+-        UnsubscribeNotifications();
+-        
+-        P2P.Fragmenter.ClearAll();
++        P2P.Fragmenter.ClearPendingForSender(remoteUserId);
+     }
+ 
+     private void SubscribeNotifications()
+@@ -71,10 +99,10 @@ internal class EOSP2PClient
+             if (info.RemoteUserId != ConnectedUserId)
+                 return;
+             
+-            IsConnecting = false;
+             IsConnected = true;
++            IsConnecting = false;
+             
+-            EpicModule.Logger.Log($"Connected to server with ID: {info.RemoteUserId.ToString()}");
++            EpicModule.Logger.Log($"Connected to server with ID: {info.RemoteUserId} ({info.NetworkType})");
+         });
+         
+         var closedOptions = new AddNotifyPeerConnectionClosedOptions
+@@ -87,10 +115,17 @@ internal class EOSP2PClient
+         {
+             if (info.RemoteUserId != ConnectedUserId)
+                 return;
++
++            EpicModule.Logger.Log($"Disconnected from server with ID: {info.RemoteUserId} ({info.Reason})");
++
++            if (IsConnecting)
++            {
++                // The NetworkManager only cleans up established connections, so without this the attempt would never end
++                Disconnect();
++                return;
++            }
+             
+             NetworkManager.DisconnectClientAndServer();
+-            
+-            EpicModule.Logger.Log($"Disconnected from server with ID: {info.RemoteUserId.ToString()}");
+         });
+     }
+ 
+@@ -108,4 +143,4 @@ internal class EOSP2PClient
+             ConnectionClosedId = Common.INVALID_NOTIFICATIONID;
+         }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/P2P/EOSP2PReceiver.cs b/EpicSupport/Layer/P2P/EOSP2PReceiver.cs
+index 397bc3f2..df7bb65e 100644
+--- a/EpicSupport/Layer/P2P/EOSP2PReceiver.cs
++++ b/EpicSupport/Layer/P2P/EOSP2PReceiver.cs
+@@ -1,4 +1,6 @@
+-﻿using System.Buffers;
++using System.Buffers;
++using System.Diagnostics;
++
+ using Epic.OnlineServices;
+ using Epic.OnlineServices.P2P;
+ using LabFusion.Network;
+@@ -7,9 +9,34 @@ namespace MarrowFusion.Epic;
+ 
+ internal class EOSP2PReceiver
+ {
++    /// <summary>
++    /// The most time that can be spent receiving packets in a frame, so that a burst can't stall the headset.
++    /// </summary>
++    private const double MaxMillisecondsPerTick = 4.0;
++
++    /// <summary>
++    /// Always processed regardless of the time taken, so that a slow frame can't stop the queue from draining.
++    /// </summary>
++    private const int MinPacketsPerTick = 64;
++
+     internal EOSP2P P2P;
+-    
+-    private readonly Dictionary<ProductUserId, ClientPlatformID> platformIdCache = new();
++
++    // Keyed by handle, because the ProductUserId that ReceivePacket writes to is reused for every packet
++    private readonly Dictionary<IntPtr, Peer> peers = new();
++
++    private readonly Stopwatch stopwatch = new();
++
++    private readonly struct Peer
++    {
++        internal readonly ProductUserId UserId;
++        internal readonly ClientPlatformID PlatformId;
++
++        internal Peer(IntPtr handle)
++        {
++            UserId = new ProductUserId(handle);
++            PlatformId = new ClientPlatformID(UserId.ToString());
++        }
++    }
+ 
+     internal EOSP2PReceiver(EOSP2P p2p)
+     {
+@@ -18,17 +45,22 @@ internal class EOSP2PReceiver
+ 
+     internal void Tick()
+     {
+-        const int maxPacketsPerTick = 64;
++        stopwatch.Restart();
+ 
+         int processed = 0;
+-        while (processed < maxPacketsPerTick && TryReceiveNextPacket())
++        while (TryReceiveNextPacket())
+         {
+             processed++;
++
++            if (processed >= MinPacketsPerTick && stopwatch.Elapsed.TotalMilliseconds >= MaxMillisecondsPerTick)
++            {
++                break;
++            }
+         }
+     }
+ 
+-    private ProductUserId peerId;
+-    private SocketId socketId;
++    private ProductUserId receivedUserId;
++    private SocketId receivedSocketId;
+     private bool TryReceiveNextPacket()
+     {
+         var sizeOptions = new GetNextReceivedPacketSizeOptions
+@@ -52,7 +84,7 @@ internal class EOSP2PReceiver
+                 MaxDataSizeBytes = packetSize,
+             };
+ 
+-            var receiveResult = P2P.P2PInterface.ReceivePacket(ref receiveOptions, ref peerId, ref socketId, out byte channel, rented, out uint bytesWritten);
++            var receiveResult = P2P.P2PInterface.ReceivePacket(ref receiveOptions, ref receivedUserId, ref receivedSocketId, out byte channel, rented, out uint bytesWritten);
+             if (receiveResult != Result.Success)
+             {
+                 return false;
+@@ -64,7 +96,7 @@ internal class EOSP2PReceiver
+                 return true;
+             }
+             
+-            HandlePacket(peerId, rented, (int)bytesWritten, channel);
++            HandlePacket(GetPeer(receivedUserId.InnerHandle), rented, (int)bytesWritten, channel);
+ 
+             return true;
+         }
+@@ -74,40 +106,62 @@ internal class EOSP2PReceiver
+         }
+     }
+ 
+-    private void HandlePacket(ProductUserId senderId, byte[] data, int length, byte channel)
++    private void HandlePacket(Peer sender, byte[] data, int length, byte channel)
+     {
++        if (!IsSenderAllowed(sender.UserId, channel))
++        {
++            return;
++        }
++
+         var rawData = new ArraySegment<byte>(data, 0, length);
++        bool isReliable = channel == EOSP2P.ServerReliableChannel || channel == EOSP2P.ClientReliableChannel;
+ 
+-        if (!P2P.Fragmenter.ProcessIncoming(senderId, rawData, channel, out var payload))
++        if (!P2P.Fragmenter.ProcessIncoming(sender.UserId, rawData, channel, isReliable, out var payload))
+         {
+             // We are still waiting for more fragments
+             return;
+         }
+-        
+-        switch (channel)
++
++        if (IsServerChannel(channel))
+         {
+-            case EOSP2P.ServerReliableChannel:
+-            case EOSP2P.ServerUnreliableChannel:
+-                MessageManager.ReadMessageOnServer(payload, GetPlatformID(senderId));
+-                break;
+-            case EOSP2P.ClientReliableChannel:
+-            case EOSP2P.ClientUnreliableChannel:
+-                MessageManager.ReadMessageOnClient(payload);
+-                break;
+-            default:
+-                EpicModule.Logger.Warn($"Message received on unknown channel: {channel}");
+-                break;
++            MessageManager.ReadMessageOnServer(payload, sender.PlatformId);
++        }
++        else
++        {
++            MessageManager.ReadMessageOnClient(payload);
+         }
+     }
+-    
+-    private ClientPlatformID GetPlatformID(ProductUserId userId)
++
++    internal bool IsSenderAllowed(ProductUserId senderId, byte channel)
+     {
+-        if (!platformIdCache.TryGetValue(userId, out var platformId))
++        if (IsServerChannel(channel))
++        {
++            return P2P.Server.IsRunning;
++        }
++
++        if (IsClientChannel(channel))
+         {
+-            platformId = new ClientPlatformID(userId.ToString());
+-            platformIdCache[userId] = platformId;
++            // Messages on the client channels are trusted as coming from the server.
++            // If this wasn't checked, any client could send the host messages as if it was the server.
++            return P2P.Client.ConnectedUserId != null && P2P.Client.ConnectedUserId.Equals(senderId);
+         }
+-        
+-        return platformId;
++
++        // Unknown channels are ignored without logging, since a remote user would be able to spam them
++        return false;
++    }
++
++    private static bool IsServerChannel(byte channel) => channel is EOSP2P.ServerReliableChannel or EOSP2P.ServerUnreliableChannel;
++
++    private static bool IsClientChannel(byte channel) => channel is EOSP2P.ClientReliableChannel or EOSP2P.ClientUnreliableChannel;
++
++    private Peer GetPeer(IntPtr handle)
++    {
++        if (!peers.TryGetValue(handle, out var peer))
++        {
++            peer = new Peer(handle);
++            peers[handle] = peer;
++        }
++
++        return peer;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/P2P/EOSP2PSender.cs b/EpicSupport/Layer/P2P/EOSP2PSender.cs
+index 9523b2ec..86f26613 100644
+--- a/EpicSupport/Layer/P2P/EOSP2PSender.cs
++++ b/EpicSupport/Layer/P2P/EOSP2PSender.cs
+@@ -67,6 +67,12 @@ internal class EOSP2PSender
+             return;
+         }
+         
++        if (data.Count > PacketFragmenter.MaxMessageSize)
++        {
++            EpicModule.Logger.Error($"Tried sending a message of {data.Count} bytes, but the maximum is {PacketFragmenter.MaxMessageSize}!");
++            return;
++        }
++
+         byte targetChannel = GetChannel(channel, isServerHandled);
+         PacketReliability reliability = ToPacketReliability(channel);
+ 
+@@ -87,6 +93,9 @@ internal class EOSP2PSender
+             if (result != Result.Success)
+             {
+                 EpicModule.Logger.Warn($"Failed to send EOS P2P packet: {result}");
++
++                // The message can't be completed without this fragment, so don't waste bandwidth on the rest
++                return;
+             }
+         }
+     }
+diff --git a/EpicSupport/Layer/P2P/EOSP2PServer.cs b/EpicSupport/Layer/P2P/EOSP2PServer.cs
+index d4d693b0..4c61b755 100644
+--- a/EpicSupport/Layer/P2P/EOSP2PServer.cs
++++ b/EpicSupport/Layer/P2P/EOSP2PServer.cs
+@@ -38,7 +38,8 @@ internal class EOSP2PServer
+ 
+     internal void DisconnectAll()
+     {
+-        foreach (var connectedPeerId in ConnectedPeers)
++        // Copied since closing a connection can remove it from the set
++        foreach (var connectedPeerId in ConnectedPeers.ToArray())
+         {
+             DisconnectPeer(connectedPeerId);
+         }
+diff --git a/EpicSupport/Layer/P2P/PacketFragmenter.cs b/EpicSupport/Layer/P2P/PacketFragmenter.cs
+index f2115831..92702831 100644
+--- a/EpicSupport/Layer/P2P/PacketFragmenter.cs
++++ b/EpicSupport/Layer/P2P/PacketFragmenter.cs
+@@ -1,4 +1,6 @@
+-﻿using Epic.OnlineServices;
++using System.Buffers;
++
++using Epic.OnlineServices;
+ using Epic.OnlineServices.P2P;
+ 
+ // Edited but not original
+@@ -6,32 +8,39 @@ using Epic.OnlineServices.P2P;
+ 
+ namespace MarrowFusion.Epic;
+ 
++/// <summary>
++/// Splits messages into packets that fit in <see cref="P2PInterface.MAX_PACKET_SIZE"/> and puts them back together.
++/// <para>Header layout (little endian): uint packetId, ushort fragmentId, byte isLastFragment.</para>
++/// </summary>
+ internal class PacketFragmenter
+ {
+     internal const int HeaderSize = sizeof(uint) + sizeof(ushort) + sizeof(byte);
+     internal const int MaxPacketSize = P2PInterface.MAX_PACKET_SIZE;
+     internal const int MaxPayloadSize = MaxPacketSize - HeaderSize;
+-    
+-    internal const int MaxFragmentsPerMessage = 64;
+-    internal const int MaxConcurrentReassemblies = 32;
+-    
+-    internal const int SlotTimeoutMs = 10000;
++
++    /// <summary>
++    /// The most fragments a single message can use. Upstream 1.15 receivers stop at 64, so anything above that only reaches this fork.
++    /// </summary>
++    internal const int MaxFragmentsPerMessage = 256;
++    internal const int MaxMessageSize = MaxFragmentsPerMessage * MaxPayloadSize;
++
++    /// <summary>
++    /// How many partial unreliable messages are kept per sender and channel before the oldest is dropped.
++    /// </summary>
++    internal const int MaxUnreliableReassemblies = 4;
++
++    private const int MaskLength = MaxFragmentsPerMessage / 64;
+ 
+     private uint _nextPacketId;
+ 
+     private readonly byte[] _sendBuffer = new byte[MaxPacketSize];
+ 
+-    private readonly ReassemblySlot[] _slots;
++    private readonly List<Reassembly> _reassemblies = new();
+ 
+-    internal PacketFragmenter()
+-    {
+-        _slots = new ReassemblySlot[MaxConcurrentReassemblies];
+-        for (int i = 0; i < _slots.Length; i++)
+-        {
+-            _slots[i].Buffer = new byte[MaxFragmentsPerMessage * MaxPayloadSize];
+-            _slots[i].InUse = false;
+-        }
+-    }
++    // Holds the last completed message, so the payload stays valid until the next call to ProcessIncoming
++    private Reassembly _completed;
++
++    internal int PendingCount => _reassemblies.Count;
+ 
+     internal FragmentEnumerator Fragment(ArraySegment<byte> data)
+     {
+@@ -68,20 +77,16 @@ internal class PacketFragmenter
+ 
+             var buffer = _fragmenter._sendBuffer;
+ 
+-            if (_data.Count == 0)
+-            {
+-                WriteHeader(buffer, _packetId, 0, true);
+-                Current = new ArraySegment<byte>(buffer, 0, HeaderSize);
+-                return true;
+-            }
+-
+             int offset = _index * MaxPayloadSize;
+-            int remaining = _data.Count - offset;
+-            int payloadLength = Math.Min(MaxPayloadSize, remaining);
++            int payloadLength = Math.Min(MaxPayloadSize, _data.Count - offset);
+             bool isLast = _index == _totalFragments - 1;
+ 
+             WriteHeader(buffer, _packetId, (ushort)_index, isLast);
+-            Array.Copy(_data.Array, _data.Offset + offset, buffer, HeaderSize, payloadLength);
++
++            if (payloadLength > 0)
++            {
++                Array.Copy(_data.Array, _data.Offset + offset, buffer, HeaderSize, payloadLength);
++            }
+ 
+             Current = new ArraySegment<byte>(buffer, 0, HeaderSize + payloadLength);
+             return true;
+@@ -90,28 +95,34 @@ internal class PacketFragmenter
+         public ArraySegment<byte> Current { get; private set; }
+     }
+ 
+-    internal static bool NeedsFragmentation(int dataLength)
+-    {
+-        return dataLength > MaxPayloadSize;
+-    }
+-
+     private static void WriteHeader(byte[] buffer, uint packetId, ushort fragmentId, bool lastFragment)
+     {
+         buffer[0] = (byte)packetId;
+         buffer[1] = (byte)(packetId >> 8);
+         buffer[2] = (byte)(packetId >> 16);
+         buffer[3] = (byte)(packetId >> 24);
+-        
++
+         buffer[4] = (byte)fragmentId;
+         buffer[5] = (byte)(fragmentId >> 8);
+-        
++
+         buffer[6] = lastFragment ? (byte)1 : (byte)0;
+     }
+ 
+-    internal bool ProcessIncoming(ProductUserId senderId, ArraySegment<byte> data, byte channel, out ArraySegment<byte> payload)
++    /// <summary>
++    /// Processes a received packet, returning true once a full message is available.
++    /// </summary>
++    /// <param name="senderId">The sender. This must not be an object that is reused for other senders, as it is stored.</param>
++    /// <param name="data">The packet.</param>
++    /// <param name="channel">The channel the packet arrived on.</param>
++    /// <param name="isReliable">Whether the channel is reliable and ordered.</param>
++    /// <param name="payload">The message. Only valid until the next call.</param>
++    /// <returns></returns>
++    internal bool ProcessIncoming(ProductUserId senderId, ArraySegment<byte> data, byte channel, bool isReliable, out ArraySegment<byte> payload)
+     {
+         payload = default;
+ 
++        ReleaseCompleted();
++
+         if (data.Count < HeaderSize)
+         {
+             EpicModule.Logger.Warn($"Received packet too small for header: {data.Count} bytes (need {HeaderSize})");
+@@ -123,7 +134,7 @@ internal class PacketFragmenter
+         bool lastFragment = data.Array[data.Offset + 6] == 1;
+ 
+         int payloadLength = data.Count - HeaderSize;
+-        
++
+         if (fragmentId == 0 && lastFragment)
+         {
+             payload = new ArraySegment<byte>(data.Array, data.Offset + HeaderSize, payloadLength);
+@@ -136,159 +147,185 @@ internal class PacketFragmenter
+             return false;
+         }
+ 
+-        int slotIndex = FindOrCreateSlot(senderId, packetId, channel);
+-        if (slotIndex < 0)
++        // Every fragment except for the last is always full. Anything else would leave a hole in the message.
++        if (payloadLength > MaxPayloadSize || (!lastFragment && payloadLength != MaxPayloadSize))
+         {
+-            EpicModule.Logger.Warn("No free reassembly slot available. Dropping fragment");
++            EpicModule.Logger.Warn($"Fragment {fragmentId} has an invalid length of {payloadLength}; dropping packet");
+             return false;
+         }
+ 
+-        ref var slot = ref _slots[slotIndex];
+-        slot.LastActivityTicks = Environment.TickCount;
++        var reassembly = FindOrCreate(senderId, packetId, channel, isReliable);
+ 
+-        int offset = fragmentId * MaxPayloadSize;
+-        if (offset + payloadLength > slot.Buffer.Length)
++        if (!reassembly.TryAdd(fragmentId, lastFragment, new ArraySegment<byte>(data.Array, data.Offset + HeaderSize, payloadLength)))
+         {
+-            EpicModule.Logger.Warn("Fragment payload exceeds reassembly buffer bounds. Dropping reassembly");
+-            FreeSlot(ref slot);
++            EpicModule.Logger.Warn("Received fragment that conflicts with the declared message length. Dropping reassembly.");
++            Remove(reassembly);
+             return false;
+         }
+ 
+-        Array.Copy(data.Array, data.Offset + HeaderSize, slot.Buffer, offset, payloadLength);
+-        slot.ReceivedMask |= 1UL << fragmentId;
+-
+-        if (lastFragment)
+-        {
+-            slot.ExpectedCount = fragmentId + 1;
+-            slot.LastFragmentLength = payloadLength;
+-            
+-            ulong invalidMask = slot.ExpectedCount >= 64 ? 0UL : ~((1UL << slot.ExpectedCount) - 1UL);
+-            if ((slot.ReceivedMask & invalidMask) != 0)
+-            {
+-                EpicModule.Logger.Warn("Received fragment id beyond declared message length. Dropping reassembly.");
+-                FreeSlot(ref slot);
+-                return false;
+-            }
+-        }
+-
+-        if (slot.ExpectedCount == -1)
++        if (!reassembly.IsComplete)
+         {
+             return false;
+         }
+ 
+-        ulong completeMask = slot.ExpectedCount >= 64 ? ulong.MaxValue : (1UL << slot.ExpectedCount) - 1UL;
+-        if ((slot.ReceivedMask & completeMask) != completeMask)
+-        {
+-            return false;
+-        }
++        _reassemblies.Remove(reassembly);
++        _completed = reassembly;
+ 
+-        int totalSize = (slot.ExpectedCount - 1) * MaxPayloadSize + slot.LastFragmentLength;
+-        payload = new ArraySegment<byte>(slot.Buffer, 0, totalSize);
+-        
+-        FreeSlot(ref slot);
++        payload = reassembly.GetPayload();
+         return true;
+     }
+ 
+-    private int FindOrCreateSlot(ProductUserId senderId, uint packetId, byte channel)
++    private Reassembly FindOrCreate(ProductUserId senderId, uint packetId, byte channel, bool isReliable)
+     {
+-        int freeIndex = -1;
+-        int staleIndex = -1;
+-        int staleAge = -1;
++        int senderCount = 0;
++        Reassembly oldest = null;
+ 
+-        for (int i = 0; i < _slots.Length; i++)
++        // New reassemblies are always added to the end, so the first match is the oldest
++        foreach (var reassembly in _reassemblies)
+         {
+-            ref var slot = ref _slots[i];
+-
+-            if (slot.InUse)
++            if (reassembly.Channel != channel || !reassembly.SenderId.Equals(senderId))
+             {
+-                if (slot.PacketId == packetId && slot.Channel == channel && Equals(slot.SenderId, senderId))
+-                {
+-                    return i;
+-                }
+-
+-                int age = unchecked(Environment.TickCount - slot.LastActivityTicks);
+-                if (age > SlotTimeoutMs && age > staleAge)
+-                {
+-                    staleIndex = i;
+-                    staleAge = age;
+-                }
++                continue;
+             }
+-            else if (freeIndex == -1)
++
++            if (reassembly.PacketId == packetId)
+             {
+-                freeIndex = i;
++                return reassembly;
+             }
+-        }
+ 
+-        if (freeIndex != -1)
+-        {
+-            InitSlot(freeIndex, senderId, packetId, channel);
+-            return freeIndex;
++            oldest ??= reassembly;
++            senderCount++;
+         }
+ 
+-        if (staleIndex != -1)
++        // A reliable channel is ordered, so a new message means the previous one can never complete.
++        // Unreliable messages can overlap, but lost fragments must not pile up.
++        // Either way a sender can only ever evict its own messages.
++        int limit = isReliable ? 1 : MaxUnreliableReassemblies;
++
++        if (senderCount >= limit)
+         {
+-            EpicModule.Logger.Warn($"Reassembly slot pool full. Evicting stale slot (idle {staleAge}ms) to make room");
+-            InitSlot(staleIndex, senderId, packetId, channel);
+-            return staleIndex;
++            Remove(oldest);
+         }
+ 
+-        return -1;
++        var created = new Reassembly(senderId, packetId, channel);
++        _reassemblies.Add(created);
++
++        return created;
+     }
+ 
+-    private void InitSlot(int index, ProductUserId senderId, uint packetId, byte channel)
++    private void Remove(Reassembly reassembly)
+     {
+-        ref var slot = ref _slots[index];
+-        slot.InUse = true;
+-        slot.SenderId = senderId;
+-        slot.PacketId = packetId;
+-        slot.Channel = channel;
+-        slot.ExpectedCount = -1;
+-        slot.ReceivedMask = 0UL;
+-        slot.LastFragmentLength = 0;
+-        slot.LastActivityTicks = Environment.TickCount;
++        _reassemblies.Remove(reassembly);
++        reassembly.Release();
+     }
+ 
+-    private static void FreeSlot(ref ReassemblySlot slot)
++    private void ReleaseCompleted()
+     {
+-        slot.InUse = false;
+-        slot.SenderId = null;
+-        slot.ExpectedCount = -1;
+-        slot.ReceivedMask = 0UL;
+-        slot.LastFragmentLength = 0;
++        _completed?.Release();
++        _completed = null;
+     }
+ 
+     internal void ClearPendingForSender(ProductUserId senderId)
+     {
+-        for (int i = 0; i < _slots.Length; i++)
++        for (int i = _reassemblies.Count - 1; i >= 0; i--)
+         {
+-            ref var slot = ref _slots[i];
+-            if (slot.InUse && Equals(slot.SenderId, senderId))
++            var reassembly = _reassemblies[i];
++
++            if (reassembly.SenderId.Equals(senderId))
+             {
+-                FreeSlot(ref slot);
++                Remove(reassembly);
+             }
+         }
+     }
+ 
+-    internal void ClearAll()
++    private class Reassembly
+     {
+-        for (int i = 0; i < _slots.Length; i++)
++        internal readonly ProductUserId SenderId;
++        internal readonly uint PacketId;
++        internal readonly byte Channel;
++
++        private readonly ulong[] _receivedMask = new ulong[MaskLength];
++
++        private byte[] _buffer = Array.Empty<byte>();
++        private int _receivedCount;
++        private int _highestFragment = -1;
++        private int _expectedCount = -1;
++        private int _lastFragmentLength;
++
++        internal bool IsComplete => _receivedCount == _expectedCount;
++
++        internal Reassembly(ProductUserId senderId, uint packetId, byte channel)
+         {
+-            FreeSlot(ref _slots[i]);
++            SenderId = senderId;
++            PacketId = packetId;
++            Channel = channel;
+         }
+-    }
+ 
+-    private struct ReassemblySlot
+-    {
+-        internal bool InUse;
+-        internal ProductUserId SenderId;
+-        internal uint PacketId;
+-        internal byte Channel;
+-        
+-        internal int ExpectedCount;
+-        internal ulong ReceivedMask;
+-        internal int LastFragmentLength;
+-        internal int LastActivityTicks;
+-        
+-        internal byte[] Buffer;
++        internal bool TryAdd(int fragmentId, bool lastFragment, ArraySegment<byte> payload)
++        {
++            ulong bit = 1UL << (fragmentId % 64);
++            ref ulong mask = ref _receivedMask[fragmentId / 64];
++
++            // Duplicate
++            if ((mask & bit) != 0)
++            {
++                return true;
++            }
++
++            if (lastFragment)
++            {
++                if (_expectedCount != -1 || _highestFragment > fragmentId)
++                {
++                    return false;
++                }
++
++                _expectedCount = fragmentId + 1;
++                _lastFragmentLength = payload.Count;
++            }
++            else if (_expectedCount != -1 && fragmentId >= _expectedCount)
++            {
++                return false;
++            }
++
++            int offset = fragmentId * MaxPayloadSize;
++
++            EnsureCapacity(offset + payload.Count);
++            Array.Copy(payload.Array, payload.Offset, _buffer, offset, payload.Count);
++
++            mask |= bit;
++            _receivedCount++;
++            _highestFragment = Math.Max(_highestFragment, fragmentId);
++
++            return true;
++        }
++
++        internal ArraySegment<byte> GetPayload()
++        {
++            return new ArraySegment<byte>(_buffer, 0, (_expectedCount - 1) * MaxPayloadSize + _lastFragmentLength);
++        }
++
++        internal void Release()
++        {
++            if (_buffer.Length > 0)
++            {
++                ArrayPool<byte>.Shared.Return(_buffer);
++            }
++
++            _buffer = Array.Empty<byte>();
++        }
++
++        private void EnsureCapacity(int size)
++        {
++            if (_buffer.Length >= size)
++            {
++                return;
++            }
++
++            var larger = ArrayPool<byte>.Shared.Rent(Math.Max(size, _buffer.Length * 2));
++            Array.Copy(_buffer, larger, _buffer.Length);
++
++            Release();
++            _buffer = larger;
++        }
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/EpicSupport/Layer/Platform/EOSCredentials.cs b/EpicSupport/Layer/Platform/EOSCredentials.cs
+new file mode 100644
+index 00000000..52bdd7a3
+--- /dev/null
++++ b/EpicSupport/Layer/Platform/EOSCredentials.cs
+@@ -0,0 +1,66 @@
++using System.Text.Json;
++
++namespace MarrowFusion.Epic;
++
++/// <summary>
++/// The Epic product that is connected to. Players can only see and join each other when they use the same one.
++/// <para>Can be replaced without rebuilding by placing <see cref="FileName"/> in Fusion's persistent data folder.</para>
++/// </summary>
++internal class EOSCredentials
++{
++    internal const string FileName = "epic_credentials.json";
++
++    public string ProductId { get; set; }
++    public string ClientId { get; set; }
++    public string ClientSecret { get; set; }
++    public string SandboxId { get; set; }
++    public string DeploymentId { get; set; }
++
++    internal static readonly EOSCredentials Default = new()
++    {
++        ProductId = EOSPlatform.ProductId,
++        ClientId = EOSPlatform.ClientId,
++        ClientSecret = EOSPlatform.ClientSecret,
++        SandboxId = EOSPlatform.SandboxId,
++        DeploymentId = EOSPlatform.DeploymentId,
++    };
++
++    internal bool IsValid()
++    {
++        return !string.IsNullOrWhiteSpace(ProductId)
++            && !string.IsNullOrWhiteSpace(ClientId)
++            && !string.IsNullOrWhiteSpace(ClientSecret)
++            && !string.IsNullOrWhiteSpace(SandboxId)
++            && !string.IsNullOrWhiteSpace(DeploymentId);
++    }
++
++    /// <summary>
++    /// Loads the credentials from a file, or the default credentials if there is no file.
++    /// Returns null if the file is invalid, since silently using another product would hide every lobby without explanation.
++    /// </summary>
++    internal static EOSCredentials Load(string path)
++    {
++        if (!File.Exists(path))
++        {
++            return Default;
++        }
++
++        try
++        {
++            var credentials = JsonSerializer.Deserialize<EOSCredentials>(File.ReadAllText(path));
++
++            if (credentials != null && credentials.IsValid())
++            {
++                return credentials;
++            }
++
++            EpicModule.Logger.Error($"{FileName} is missing one or more values!");
++        }
++        catch (Exception ex)
++        {
++            EpicModule.Logger.LogException($"reading {FileName}", ex);
++        }
++
++        return null;
++    }
++}
+diff --git a/EpicSupport/Layer/Platform/EOSPlatform.cs b/EpicSupport/Layer/Platform/EOSPlatform.cs
+index c76d5b30..4f1f2481 100644
+--- a/EpicSupport/Layer/Platform/EOSPlatform.cs
++++ b/EpicSupport/Layer/Platform/EOSPlatform.cs
+@@ -1,6 +1,7 @@
+ ﻿using Epic.OnlineServices;
+ using Epic.OnlineServices.Logging;
+ using Epic.OnlineServices.Platform;
++using LabFusion.Data;
+ 
+ namespace MarrowFusion.Epic;
+ 
+@@ -16,9 +17,15 @@ internal class EOSPlatform : EOSInterface
+     private const PlatformFlags Flags = PlatformFlags.DisableOverlay | PlatformFlags.DisableSocialOverlay;
+     
+     internal PlatformInterface PlatformInterface;
++    internal EOSCredentials Credentials;
+ 
+     internal override Task<bool> InitializeAsync()
+     {
++        Credentials = EOSCredentials.Load(PersistentData.GetAbsolutePath(EOSCredentials.FileName));
++
++        if (Credentials == null)
++            return Task.FromResult(false);
++
+         if (!InitializePlatform())
+             return Task.FromResult(false);
+         
+@@ -55,13 +62,13 @@ internal class EOSPlatform : EOSInterface
+     {
+         var platformOptions = new Options
+         {
+-            ProductId = ProductId,
+-            SandboxId = SandboxId,
+-            DeploymentId = DeploymentId,
++            ProductId = Credentials.ProductId,
++            SandboxId = Credentials.SandboxId,
++            DeploymentId = Credentials.DeploymentId,
+             ClientCredentials = new ClientCredentials
+             {
+-                ClientId = ClientId,
+-                ClientSecret = ClientSecret
++                ClientId = Credentials.ClientId,
++                ClientSecret = Credentials.ClientSecret
+             },
+             Flags = Flags
+         };
+@@ -83,4 +90,12 @@ internal class EOSPlatform : EOSInterface
+     {
+         PlatformInterface?.Tick();
+     }
++
++    internal override void Shutdown()
++    {
++        // Every other interface belongs to the platform, so none of them can be used after this.
++        // PlatformInterface.Shutdown is left out on purpose, as the SDK can't be initialized again in the same process.
++        PlatformInterface?.Release();
++        PlatformInterface = null;
++    }
+ }
+\ No newline at end of file
+diff --git a/EpicSupport/Layer/UserInfo/EOSUserInfo.cs b/EpicSupport/Layer/UserInfo/EOSUserInfo.cs
+index af9ce102..fa9f7ff2 100644
+--- a/EpicSupport/Layer/UserInfo/EOSUserInfo.cs
++++ b/EpicSupport/Layer/UserInfo/EOSUserInfo.cs
+@@ -1,5 +1,6 @@
+ using Epic.OnlineServices;
+ using Epic.OnlineServices.UserInfo;
++using MarrowFusion.Epic.Utilities;
+ 
+ namespace MarrowFusion.Epic;
+ 
+@@ -18,6 +19,11 @@ internal class EOSUserInfo : EOSInterface
+ 
+     internal async Task<string> GetDisplayNameAsync(EpicAccountId accountId)
+     {
++        await MainThread.SwitchAsync();
++
++        if (Runtime.IsShutdown)
++            return null;
++
+         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+ 
+         var options = new QueryUserInfoOptions
+diff --git a/EpicSupport/Utilities/CertificateValidator.cs b/EpicSupport/Utilities/CertificateValidator.cs
+new file mode 100644
+index 00000000..0ba3f3df
+--- /dev/null
++++ b/EpicSupport/Utilities/CertificateValidator.cs
+@@ -0,0 +1,101 @@
++using System.Net.Security;
++using System.Security.Cryptography.X509Certificates;
++
++using LabFusion.Utilities;
++
++namespace MarrowFusion.Epic.Utilities;
++
++/// <summary>
++/// Validates HTTPS certificates. The runtime can't find the system's root certificates on Android, so they have to be loaded manually.
++/// </summary>
++internal static class CertificateValidator
++{
++    private static readonly string[] AndroidCertificateDirectories =
++    {
++        "/apex/com.android.conscrypt/cacerts",
++        "/system/etc/security/cacerts",
++    };
++
++    private static readonly Lazy<X509Certificate2Collection> AndroidRoots = new(() => LoadRoots(AndroidCertificateDirectories));
++
++    internal static bool Validate(HttpRequestMessage request, X509Certificate2 certificate, X509Chain chain, SslPolicyErrors errors)
++    {
++        if (errors == SslPolicyErrors.None)
++        {
++            return true;
++        }
++
++        bool isValid = PlatformHelper.IsAndroid && ValidateWithRoots(certificate, chain, errors, AndroidRoots.Value);
++
++        if (!isValid)
++        {
++            EpicModule.Logger.Error($"Rejected the certificate of {request?.RequestUri?.Host}: {errors}");
++        }
++
++        return isValid;
++    }
++
++    internal static bool ValidateWithRoots(X509Certificate2 certificate, X509Chain chain, SslPolicyErrors errors, X509Certificate2Collection roots)
++    {
++        // Only a missing root can be fixed here. A wrong host name or no certificate at all is never acceptable.
++        if (errors != SslPolicyErrors.RemoteCertificateChainErrors || certificate == null || roots.Count == 0)
++        {
++            return false;
++        }
++
++        using var customChain = new X509Chain();
++
++        var policy = customChain.ChainPolicy;
++        policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
++        policy.CustomTrustStore.AddRange(roots);
++        policy.RevocationMode = X509RevocationMode.NoCheck;
++
++        // Server authentication
++        policy.ApplicationPolicy.Add(new System.Security.Cryptography.Oid("1.3.6.1.5.5.7.3.1"));
++
++        // Intermediates that the server sent
++        if (chain != null)
++        {
++            foreach (var element in chain.ChainElements)
++            {
++                policy.ExtraStore.Add(element.Certificate);
++            }
++
++            policy.ExtraStore.AddRange(chain.ChainPolicy.ExtraStore);
++        }
++
++        return customChain.Build(certificate);
++    }
++
++    internal static X509Certificate2Collection LoadRoots(IEnumerable<string> directories)
++    {
++        var roots = new X509Certificate2Collection();
++
++        foreach (var directory in directories)
++        {
++            if (!Directory.Exists(directory))
++            {
++                continue;
++            }
++
++            foreach (var file in Directory.GetFiles(directory))
++            {
++                try
++                {
++                    roots.Add(new X509Certificate2(file));
++                }
++                catch
++                {
++                    // A single unreadable certificate shouldn't prevent logging in
++                }
++            }
++
++            if (roots.Count > 0)
++            {
++                break;
++            }
++        }
++
++        return roots;
++    }
++}
+diff --git a/EpicSupport/Utilities/MainThread.cs b/EpicSupport/Utilities/MainThread.cs
+new file mode 100644
+index 00000000..209ddca6
+--- /dev/null
++++ b/EpicSupport/Utilities/MainThread.cs
+@@ -0,0 +1,27 @@
++using System.Runtime.CompilerServices;
++
++using LabFusion.Utilities;
++
++namespace MarrowFusion.Epic.Utilities;
++
++/// <summary>
++/// The EOS SDK is not thread safe and is ticked on the main thread, so every call into it has to be made from there.
++/// </summary>
++internal static class MainThread
++{
++    /// <summary>
++    /// Continues the calling async method the next time that the main thread runs queued actions, even if it is already on the main thread.
++    /// </summary>
++    internal static SwitchAwaitable SwitchAsync() => default;
++
++    internal readonly struct SwitchAwaitable : INotifyCompletion
++    {
++        public SwitchAwaitable GetAwaiter() => this;
++
++        public bool IsCompleted => false;
++
++        public void OnCompleted(Action continuation) => ThreadHelper.RunOnMainThread(continuation);
++
++        public void GetResult() { }
++    }
++}
+-- 
+2.43.0
+
