@@ -3,6 +3,7 @@
 # Needs: clang/lld 18, llvm-18, zlib1g-dev, git, curl, unzip, python3.
 #   PS5_PAYLOAD_SDK  use this SDK instead of downloading one
 #   PS5VR_DIR        use this checkout of the packaging tools instead of cloning one
+#   ULTRAPKG         path to PS5 UltraPack's ultrapkg-tool: also build an installable .pkg
 #   MIRROR=1         also show the headset view on the TV (experimental)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,4 +61,15 @@ rm -rf "$APP"; mkdir -p "$APP/sce_sys" "$APP/sce_module"
 cp "$KIT/runtime/libc.prx" "$APP/sce_module/"
 cp "$ROOT"/sce_sys/* "$APP/sce_sys/"
 "$CC" -O2 -Wall -o "$ROOT/dist/linefall-helper.elf" "$ROOT/helper/linefall-helper.c" -lkernel_sys
+if [[ -n "${ULTRAPKG:-}" ]]; then
+    echo "== pkg"
+    # A package wants the PS5 container magic; the folder build keeps the other one.
+    PSRC="$ROOT/build/pkg-src/$TITLE"
+    rm -rf "$ROOT/build/pkg-src" "$ROOT"/dist/*.pkg; mkdir -p "$PSRC"
+    cp -r "$APP/." "$PSRC/"
+    "$B/ps5-native-tool" self --sign --in "$B/eboot.elf" --out "$PSRC/eboot.bin" --magic 0xEEF51454
+    "$ULTRAPKG" build "$PSRC" "$ROOT/dist" --content-id "UP9000-${TITLE}_00-LINEFALL00000000" --title-id "$TITLE" \
+        --title LINEFALL --version 01.000.000 --level 4 > "$ROOT/build/pkg.log" 2>&1 || { tail -20 "$ROOT/build/pkg.log"; exit 1; }
+    "$ULTRAPKG" validate "$ROOT"/dist/*.pkg | tail -1
+fi
 echo "== done"; find "$ROOT/dist" -type f -printf '%10s  %P\n'

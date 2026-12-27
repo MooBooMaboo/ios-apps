@@ -42,6 +42,18 @@ ShadowMount+ or similar). Build on Linux x86-64:
     sudo apt install clang-18 lld-18 llvm-18 zlib1g-dev git curl unzip python3
     ./scripts/build-ps5.sh          # MIRROR=1 also shows the picture on the TV (experimental)
 
+There are two ways to install it; use one, not both.
+
+**As a .pkg.** Set `ULTRAPKG` to the `ultrapkg-tool` of
+[PS5 UltraPack](https://github.com/knutwurst/ps5-ultrapack) (built from its
+`backend/native/src/ultrapkg-tool` with the .NET SDK 9 or newer) and the script also writes
+`dist/UP9000-PPSA97531_00-LINEFALL00000000-A0100-V0100.pkg`. Install it with your package installer.
+On firmware 11.61 to 13.60 an installed PS5 package is reported to start only with a kstuff build
+that supports PS5 packages there; with an older one it installs but does not start. Then do steps 2
+and 3 below.
+
+**As a folder.**
+
 1. Copy `dist/PPSA97531` to `/data/homebrew/` on the console; the launcher adds a LINEFALL tile.
 2. After each boot, send the helper: `nc -w 3 <ps5 address> 9021 < dist/linefall-helper.elf`
 3. Turn the headset on, then start LINEFALL. The controls are the DualSense ones above, plus R3 to
