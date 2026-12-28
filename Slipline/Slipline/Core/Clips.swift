@@ -428,19 +428,25 @@ enum Clips {
         Key(0.62, spin: (-360, 180, 0), spine: (0, 0, 0), aL: openArm, aR: openArm, lL: bentLeg, lR: longLeg,
             foot: (40, 40), flat: false, plant: 0),
     ])
-    /// Over the lip of a roof at the end of a wall run.
+    /// Over the lip of a roof at the end of a wall run: hands plant, knees shoot through, straight into a stride.
+    /// The hop is short, so there is no flip to get caught halfway through.
     static let vault = Clip([
-        Key(0, pel: (24, 0, 0), spine: (24, 0, 0), head: (-20, 0, 0),
-            aL: L((0.2, -0.4, 0.9), (0.05, -0.9, 0.4)), aR: L((0.2, -0.4, 0.9), (0.05, -0.9, 0.4)),
-            lL: L((0.1, -0.4, 0.9), (0.02, -0.8, -0.6)), lR: L((0.1, -0.7, 0.6), (0.02, -0.5, -0.9)),
+        Key(0, pel: (30, 0, 0), spine: (22, 0, 0), head: (-24, 0, 0),
+            aL: L((0.2, 0.2, 0.95), (0.05, -0.3, 0.95)), aR: L((0.2, 0.2, 0.95), (0.05, -0.3, 0.95)),
+            lL: L((0.1, -0.7, 0.6), (0.02, -0.6, -0.8)), lR: L((0.1, -0.95, -0.2), (0.02, -0.7, -0.7)),
+            foot: (30, 45), flat: false, plant: 0),
+        Key(0.12, pel: (44, 0, 8), spine: (18, 0, 0), head: (-36, 0, 0),
+            aL: L((0.25, -0.75, 0.6), (0.05, -1, 0.2)), aR: L((0.6, -0.5, 0.5), (0.4, -0.3, 0.8)),
+            lL: L((0.3, -0.05, 0.95), (0.1, -0.7, -0.7)), lR: L((0.35, -0.3, 0.9), (0.1, -0.5, -0.85)),
             foot: (30, 30), flat: false, plant: 0),
-        Key(0.16, spin: (120, 0, 0), spine: (16, 0, 0),
-            aL: L((0.2, 0.85, 0.5), (0.05, 1, 0.2)), aR: L((0.2, 0.85, 0.5), (0.05, 1, 0.2)),
-            lL: tuckLeg, lR: bentLeg, foot: (40, 40), flat: false, plant: 0),
-        Key(0.4, spin: (300, 0, 0), spine: (14, 0, 0), aL: openArm, aR: openArm, lL: tuckLeg, lR: bentLeg,
-            foot: (30, 30), flat: false, plant: 0),
-        Key(0.56, spin: (360, 0, 0), spine: (8, 0, 0), aL: openArm, aR: openArm, lL: bentLeg, lR: bentLeg,
-            foot: (10, 10), flat: false, plant: 0),
+        Key(0.28, pel: (8, 14, -4), spine: (14, -18, 0), head: (-16, 0, 0),
+            aL: L((0.7, -0.4, -0.6), (0.5, -0.5, -0.4)), aR: L((0.5, -0.3, 0.8), (0.1, 0.2, 0.95)),
+            lL: L((0.08, -0.35, 0.95), (0.02, -0.95, 0.2)), lR: L((0.1, -0.75, 0.35), (0.02, -0.45, -0.9)),
+            foot: (5, 35), flat: false, plant: 0),
+        Key(0.46, pel: (12, 8, 0), spine: (6, -10, 0), head: (-12, 0, 0),
+            aL: openArm, aR: L((0.8, -0.1, 0.4), (0.5, 0.3, 0.7)),
+            lL: L((0.08, -0.75, 0.6), (0.02, -0.98, -0.1)), lR: L((0.1, -0.95, -0.2), (0.02, -0.55, -0.85)),
+            foot: (10, 40), flat: false, plant: 0),
     ])
     static let land = Clip([
         Key(0, hip: (0, -0.12, 0), pel: (10, 0, 0), spine: (8, 0, 0), head: (-8, 0, 0),

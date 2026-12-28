@@ -143,8 +143,8 @@ fragment float4 staticFragment(StaticOut in [[stage_in]], constant Uniforms &u [
     } else if (m == 11) { // water
         float k = 1.0 - smoothstep(40.0, 420.0, dist);
         float2 q = wp.xz + float2(u.eye.w * 0.9, u.eye.w * 0.5);
-        float3 w = normalize(float3((noise(q * 0.35) - 0.5) * 0.5 * k + (noise(q * 1.3) - 0.5) * 0.35 * k, 1.0,
-                                    (noise(q * 0.35 + 9.0) - 0.5) * 0.5 * k + (noise(q * 1.3 + 5.0) - 0.5) * 0.35 * k));
+        float3 w = normalize(float3((noise(q * 0.35) - 0.5) * 0.16 * k + (noise(q * 1.3) - 0.5) * 0.12 * k, 1.0,
+                                    (noise(q * 0.35 + 9.0) - 0.5) * 0.16 * k + (noise(q * 1.3 + 5.0) - 0.5) * 0.12 * k));
         float3 R = reflect(-v, w);
         R.y = abs(R.y);
         float F = 0.04 + 0.96 * pow(1.0 - max(dot(w, v), 0.0), 5.0);
