@@ -252,6 +252,7 @@ static class Program
 
     static int Main(string[] what)
     {
+        if (what.Length > 0 && what[0] == "pic") { DusklineChecks.Pictures.Run(what.Skip(1).ToArray()); return 0; }
         var city = new City();
         Console.WriteLine($"solids {city.world.lo.Count}  parts {city.parts.Count}  cars {city.world.movers.kind.Count}");
         bool all = what.Length == 0 || what[0] == "-v";

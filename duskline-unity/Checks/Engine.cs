@@ -67,6 +67,11 @@ namespace UnityEngine
     {
         public float x, y, z, w;
         public Vector4(float x, float y, float z, float w = 0) { this.x = x; this.y = y; this.z = z; this.w = w; }
+        public static Vector4 zero => new Vector4(0, 0, 0, 0);
+        public static Vector4 one => new Vector4(1, 1, 1, 1);
+        public static Vector4 operator *(Vector4 a, float s) => new Vector4(a.x * s, a.y * s, a.z * s, a.w * s);
+        public static Vector4 operator +(Vector4 a, Vector4 b) => new Vector4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w);
+        public static Vector4 Lerp(Vector4 a, Vector4 b, float t) { t = Mathf.Clamp01(t); return a * (1f - t) + b * t; }
         public static implicit operator Vector4(Vector3 v) => new Vector4(v.x, v.y, v.z, 0);
         public static implicit operator Vector4(Color c) => new Vector4(c.r, c.g, c.b, c.a);
     }
@@ -76,6 +81,8 @@ namespace UnityEngine
         public float r, g, b, a;
         public Color(float r, float g, float b, float a = 1) { this.r = r; this.g = g; this.b = b; this.a = a; }
         public static Color white => new Color(1, 1, 1);
+        public static Color Lerp(Color a, Color b, float t) { t = Mathf.Clamp01(t); return new Color(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t); }
+        public static Color operator *(Color a, float s) => new Color(a.r * s, a.g * s, a.b * s, a.a * s);
         public static implicit operator Color(Vector4 v) => new Color(v.x, v.y, v.z, v.w);
     }
 
