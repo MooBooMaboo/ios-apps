@@ -16,6 +16,7 @@ var fwd := Vector3.FORWARD
 
 func _init(w: SolidWorld) -> void:
 	sim = Swinger.new(w)
+	sim.movers = null                                        # daydreams do not drive the traffic
 	sim.substep = 1.0 / 60.0
 
 

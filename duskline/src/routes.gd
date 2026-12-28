@@ -7,11 +7,11 @@ const X := City.PITCH_X
 const Z := City.PITCH_Z
 
 const ALL := [
-	{id = "first-light", name = "First Light", note = "One avenue, end to end", pad = 0, medals = [27.0, 36.0, 50.0],
+	{id = "first-light", name = "First Light", note = "One avenue, end to end", start = 1, medals = [27.0, 36.0, 50.0],
 		gates = [Vector3(0, 38, 350), Vector3(0, 34, 285), Vector3(0, 40, 215), Vector3(0, 34, 145), Vector3(0, 36, 75), Vector3(0, 42, 0), Vector3(0, 38, -75), Vector3(0, 46, -105), Vector3(0, 48, -210), Vector3(0, 44, -290), Vector3(0, 38, -370)]},
-	{id = "cross-stitch", name = "Cross Stitch", note = "Four corners, no brakes", pad = 1, medals = [44.0, 58.0, 80.0],
+	{id = "cross-stitch", name = "Cross Stitch", note = "Four corners, no brakes", start = 2, medals = [44.0, 58.0, 80.0],
 		gates = [Vector3(X, 42, 350), Vector3(X, 36, 270), Vector3(X + 8, 38, 2 * Z + 4), Vector3(X + 50, 38, 2 * Z), Vector3(2 * X - 6, 38, 2 * Z - 6), Vector3(2 * X, 40, 150), Vector3(2 * X, 44, 70), Vector3(2 * X - 8, 40, 5), Vector3(X + 44, 40, 0), Vector3(X + 6, 42, -6), Vector3(X, 40, -60), Vector3(X, 40, -140), Vector3(X, 42, -230), Vector3(X, 38, -310)]},
-	{id = "high-wire", name = "High Wire", note = "Downtown, above the lamps", pad = 2, medals = [42.0, 55.0, 76.0],
+	{id = "high-wire", name = "High Wire", note = "Downtown, above the lamps", start = 3, medals = [42.0, 55.0, 76.0],
 		gates = [Vector3(-X, 50, 345), Vector3(-X, 46, 265), Vector3(-X, 58, 185), Vector3(-X, 52, 100), Vector3(-X, 60, 20), Vector3(-X, 54, -50), Vector3(-X, 64, -130), Vector3(-X + 6, 62, -2 * Z + 4), Vector3(-X + 46, 62, -2 * Z), Vector3(-4, 62, -2 * Z - 6), Vector3(0, 58, -280), Vector3(0, 48, -360)]},
 ]
 const MEDALS := ["gold", "silver", "bronze"]

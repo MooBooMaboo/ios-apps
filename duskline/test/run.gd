@@ -98,7 +98,7 @@ func unit() -> void:
 func fuzz(city: City) -> void:
 	var rnd := City.Rng.new(99); var worst := 0.0; var bad := ""
 	for game in 4:
-		var sw := Swinger.new(city.world); var c := Swinger.Controls.new(); sw.teleport(city.pads[0])
+		var sw := Swinger.new(city.world); var c := Swinger.Controls.new(); sw.teleport(city.starts[game].pos)
 		for f in 72 * 12:
 			if rnd.next() < 0.05: c.move = Vector3(rnd.next() - 0.5, 0, rnd.next() - 0.5).normalized()
 			for h in c.hands:
@@ -119,7 +119,7 @@ func fuzz(city: City) -> void:
 func fly(city: City, idx: int, verbose := false) -> void:
 	var route: Dictionary = Routes.ALL[idx]
 	var sw := Swinger.new(city.world); var c := Swinger.Controls.new(); var bot := Bot.new(city.world); var run := Routes.Run.new(route)
-	var pad := city.pads[route.pad]; sw.teleport(pad)
+	var pad: Vector3 = city.starts[route.start].pos; sw.teleport(pad)
 	var prev := sw.pos + Vector3(0, 1.2, 0); var top := 0.0; var bumps := 0; var t := 0.0; var us := 0; var frames := 0; var slow := 0
 	while t < 120 and not run.done:
 		bot.drive(1.0 / 72, sw, c, run.gate(), run.gate(1))

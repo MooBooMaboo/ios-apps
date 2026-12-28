@@ -9,9 +9,13 @@ const DOWN := Vector3(0, -1, 0)
 var lo: PackedVector3Array = []
 var hi: PackedVector3Array = []
 var grid := {}
+var small := {}                       ## lamp posts, trunks, railings: felt by bodies and hands, not by lines
+var movers: Movers                    ## cars and trains, if this world has any
 var top := -INF                       ## nothing is built above this
 var _stamp: PackedInt32Array = []
 var _tick := 0
+var _solid: Array[Dictionary] = [grid]
+var _both: Array[Dictionary] = [grid, small]
 
 # Last raycast result
 var hit_t := 0.0
@@ -19,23 +23,24 @@ var hit_n := Vector3.ZERO
 var hit_box := -1
 
 
-func add(a: Vector3, b: Vector3) -> int:
+func add(a: Vector3, b: Vector3, thin := false) -> int:
 	var id := lo.size()
 	lo.append(a); hi.append(b); _stamp.append(0)
-	top = maxf(top, b.y)
+	if not thin: top = maxf(top, b.y)
+	var into := small if thin else grid
 	for i in range(floori(a.x / CELL), floori(b.x / CELL) + 1):
 		for k in range(floori(a.z / CELL), floori(b.z / CELL) + 1):
 			var key := i * 4096 + k
-			if not grid.has(key): grid[key] = PackedInt32Array()
-			var c: PackedInt32Array = grid[key]
+			if not into.has(key): into[key] = PackedInt32Array()
+			var c: PackedInt32Array = into[key]
 			c.append(id)
-			grid[key] = c
+			into[key] = c
 	return id
 
 
 ## Direction must be normalised. True on a hit; read hit_t, hit_n and hit_box.
 ## Rays that start inside a box ignore it.
-func raycast(o: Vector3, d: Vector3, max_t: float) -> bool:
+func raycast(o: Vector3, d: Vector3, max_t: float, thin := false) -> bool:
 	_tick += 1
 	hit_box = -1
 	hit_t = max_t
@@ -54,8 +59,9 @@ func raycast(o: Vector3, d: Vector3, max_t: float) -> bool:
 	var inv := Vector3(1.0 / d.x if ax > 1e-9 else 1e18, 1.0 / d.y if absf(d.y) > 1e-9 else 1e18, 1.0 / d.z if az > 1e-9 else 1e18)
 	var entry := 0.0
 	while entry <= end:
-		var cell: Variant = grid.get(i * 4096 + k)
-		if cell != null:
+		for layer: Dictionary in (_both if thin else _solid):
+			var cell: Variant = layer.get(i * 4096 + k)
+			if cell == null: continue
 			for id: int in (cell as PackedInt32Array):
 				if _stamp[id] == _tick: continue
 				_stamp[id] = _tick
@@ -84,14 +90,15 @@ func near(p: Vector3, r: float) -> PackedInt32Array:
 	_tick += 1
 	for i in range(floori((p.x - r) / CELL), floori((p.x + r) / CELL) + 1):
 		for k in range(floori((p.z - r) / CELL), floori((p.z + r) / CELL) + 1):
-			var cell: Variant = grid.get(i * 4096 + k)
-			if cell == null: continue
-			for id: int in (cell as PackedInt32Array):
-				if _stamp[id] == _tick: continue
-				_stamp[id] = _tick
-				var a := lo[id]
-				var b := hi[id]
-				if p.x + r > a.x and p.x - r < b.x and p.y + r > a.y and p.y - r < b.y and p.z + r > a.z and p.z - r < b.z: out.append(id)
+			for layer in _both:
+				var cell: Variant = layer.get(i * 4096 + k)
+				if cell == null: continue
+				for id: int in (cell as PackedInt32Array):
+					if _stamp[id] == _tick: continue
+					_stamp[id] = _tick
+					var a := lo[id]
+					var b := hi[id]
+					if p.x + r > a.x and p.x - r < b.x and p.y + r > a.y and p.y - r < b.y and p.z + r > a.z and p.z - r < b.z: out.append(id)
 	return out
 
 
@@ -107,10 +114,10 @@ func contains(p: Vector3) -> bool:
 	return false
 
 
-## Outward normal of the face of box id nearest to a point inside it.
-func nearest_face(p: Vector3, id: int) -> Vector3:
-	var a := p - lo[id]
-	var b := hi[id] - p
+## Outward normal of the face of a box nearest to a point inside it.
+static func face_of(p: Vector3, lo_: Vector3, hi_: Vector3) -> Vector3:
+	var a := p - lo_
+	var b := hi_ - p
 	var best := a.x
 	var n := Vector3(-1, 0, 0)
 	if b.x < best: best = b.x; n = Vector3(1, 0, 0)

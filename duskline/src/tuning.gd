@@ -57,6 +57,22 @@ const RUN_SPEED := 8.0
 const RUN_ACCEL := 45.0
 const SLIDE_DECEL := 7.0
 const JUMP := 7.5
-const CLIMB_REACH := 0.28
-const VAULT_GAIN := 1.5
+const CLIMB_REACH := 0.30        ## how far from your fist something may be and still be grabbed
+const VAULT_GAIN := 1.5          ## letting go of a hold throws you this much harder than you pulled
 const BODY_RADIUS := 0.32
+const SKID_FROM := 9.0           ## catch a wall faster than this and your hands drag along it first
+const SKID_DECEL := 34.0
+const ARMS_GIVE := 13.0          ## how quickly your arms soak up a hard catch
+
+# Hands on surfaces
+const FIST := 0.045              ## radius of a closed hand
+const TIP := 0.016               ## and of the fingertips
+const SHOVE_FROM := 1.3          ## slap a wall faster than this and it throws you back
+const SHOVE_GAIN := 1.7
+const SHOVE_MAX := 8.5
+
+# Vault: up and over anything between knee and chest
+const VAULT_LOW := 0.34
+const VAULT_HIGH := 1.55
+const VAULT_AIR := 1.25          ## clipping a roof edge this far below its top still carries you over
+const VAULT_OUT := 4.2           ## slowest you come off the far side

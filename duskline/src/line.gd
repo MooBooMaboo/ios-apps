@@ -19,6 +19,8 @@ var age := 0.0                        ## seconds in the current state
 var tip := Vector3.ZERO
 var target := Vector3.ZERO
 var normal := Vector3.UP
+var key := -1                         ## the car or train it is stuck to, -1 for the city
+var local := Vector3.ZERO             ## and where on it
 var events: Array[StringName] = []
 
 # Solver scratch, filled by Swinger
@@ -42,7 +44,9 @@ func free_length() -> float:
 	return length - fixed
 
 
-func fire(from: Vector3, point: Vector3, face: Vector3) -> void:
+func fire(from: Vector3, point: Vector3, face: Vector3, on := -1) -> void:
+	key = on if world.movers else -1
+	if key >= 0: local = point + face * T.PAD - world.movers.origin(key)
 	state = FLYING
 	age = 0.0
 	tip = from
@@ -59,6 +63,7 @@ func miss(from: Vector3) -> void:
 func release() -> void:
 	if state == ATTACHED: events.append(&"release")
 	state = IDLE
+	key = -1
 	pivots.clear(); outs.clear()
 	fixed = 0.0; tension = 0.0; taut = false; reel = 0.0; yank = 0.0; slip = false; age = 0.0
 
@@ -77,6 +82,35 @@ func fly(dt: float, hand: Vector3) -> void:
 	fixed = 0.0
 	length = hand.distance_to(target)
 	events.append(&"attach")
+
+
+## Stuck to something that drives? Go with it. False when it is gone.
+func carry() -> bool:
+	if key < 0 or state == IDLE: return true
+	var p := world.movers.origin(key) + local
+	if state == FLYING:
+		if p.distance_squared_to(target) > 25.0: return false
+		target = p
+		return true
+	if p.distance_squared_to(pivots[0]) > 25.0: return false
+	if pivots.size() > 1: fixed += p.distance_to(pivots[1]) - pivots[0].distance_to(pivots[1])
+	pivots[0] = p
+	return true
+
+
+func pull() -> Vector3:
+	return world.movers.velocity(key) if key >= 0 and pivots.size() == 1 else Vector3.ZERO
+
+
+## Corners slide along their edges when the far end moves, so find them afresh.
+func rethread(hand: Vector3) -> void:
+	if key < 0 or state != ATTACHED or pivots.size() < 2: return
+	var had := pivots.size()
+	var heard := events.size()
+	pivots.resize(1); outs.resize(1)
+	fixed = 0.0
+	self.wrap(hand)
+	if pivots.size() <= had: events.resize(heard)
 
 
 func _blocked(a: Vector3, b: Vector3) -> bool:
@@ -142,11 +176,16 @@ func _corner(id: int, a: Vector3, h: Vector3) -> bool:
 
 const RINGS := [[0.05, 6], [0.11, 8], [0.18, 10], [0.26, 12]]
 
-## Where a hand would attach if it fired now: [point, normal, assisted] or []. A direct hit always
-## wins; only a shot at open sky gets help, from a cone that prefers small corrections.
-static func pick(w: SolidWorld, from: Vector3, dir: Vector3, assist: bool) -> Array:
-	if w.raycast(from, dir, T.LINE_RANGE) and w.hit_t > 1.0:
-		return [from + dir * w.hit_t, w.hit_n, false]
+## Where a hand would attach if it fired now: [point, normal, assisted, mover] or []. A direct hit
+## always wins; only a shot at open sky gets help, from a cone that prefers small corrections.
+## all = also consider lamp posts, cars and trains.
+static func pick(w: SolidWorld, from: Vector3, dir: Vector3, assist: bool, all := false) -> Array:
+	var hit := w.raycast(from, dir, T.LINE_RANGE, all)
+	if all and w.movers and w.movers.raycast(from, dir, w.hit_t if hit else T.LINE_RANGE):
+		var m := w.movers
+		return [from + dir * m.hit_t, m.hit_n, false, m.hit_key] if m.hit_t > 1.0 else []
+	if hit and w.hit_t > 1.0:
+		return [from + dir * w.hit_t, w.hit_n, false, -1]
 	if not assist: return []
 	var side := Vector3(-dir.z, 0, dir.x)
 	side = side.normalized() if side.length_squared() > 1e-6 else Vector3.RIGHT
@@ -162,6 +201,6 @@ static func pick(w: SolidWorld, from: Vector3, dir: Vector3, assist: bool) -> Ar
 			var score := w.hit_t * 0.006 + (3.0 if r.y * w.hit_t < 4.0 else 0.0)
 			if score < best:
 				best = score
-				out = [from + r * w.hit_t, w.hit_n, true]
+				out = [from + r * w.hit_t, w.hit_n, true, -1]
 		if not out.is_empty(): return out
 	return []
