@@ -123,16 +123,30 @@ namespace Duskline
             return k;
         }
 
+        struct Grove { public Bounds at; public GameObject near, far; }
+        static readonly List<Grove> Groves = new List<Grove>();
+
+        /// Trees in distant quarters are drawn with a third of the leaves, each one larger. Call once a frame.
+        public static void Thin(Vector3 eye)
+        {
+            foreach (Grove g in Groves)
+            {
+                float d = Mathf.Sqrt(g.at.SqrDistance(U.Pos(eye)));
+                bool near = d < (g.near.activeSelf ? 80f : 65f);
+                if (near != g.near.activeSelf) { g.near.SetActive(near); g.far.SetActive(!near); }
+            }
+        }
+
         /// One of a few tree shapes: trunk, boughs and a crown of leaf clumps, lit as one soft volume.
-        static void Leaves(MeshKit k, City.Rng r)
+        static void Leaves(MeshKit k, City.Rng r, bool far)
         {
             float F() => (float)r.Next();
             Color bark = C(0.115f, 0.080f, 0.070f);
-            k.Rod(V(0, 0, 0), V(0.04f, 2.5f, 0), 0.20f, 0.13f, bark, 7, false);
+            k.Rod(V(0, 0, 0), V(0.04f, 2.5f, 0), 0.20f, 0.13f, bark, far ? 4 : 7, false);
             for (int b = 0; b < 4; b++)
             {
                 float a = (b + F() * 0.6f) * G.Tau / 4f;
-                k.Rod(V(0.04f, 2.3f + b * 0.12f, 0), V(Mathf.Cos(a) * 1.15f, 3.9f + F() * 0.9f, Mathf.Sin(a) * 1.15f), 0.09f, 0.03f, bark, 4, false);
+                k.Rod(V(0.04f, 2.3f + b * 0.12f, 0), V(Mathf.Cos(a) * 1.15f, 3.9f + F() * 0.9f, Mathf.Sin(a) * 1.15f), 0.09f, 0.03f, bark, far ? 3 : 4, false);
             }
             var mids = new[] { V(0, 4.9f, 0), V(1.0f, 4.4f, 0.5f), V(-0.9f, 4.5f, -0.6f), V(0.2f, 4.3f, -1.1f), V(-0.4f, 4.4f, 1.0f), V(0.1f, 5.8f, 0.1f) };
             var core = V(0, 4.4f, 0);
@@ -140,7 +154,7 @@ namespace Duskline
             foreach (Vector3 m in mids)
             {
                 float rad = 1.15f + F() * 0.35f;
-                k.Ball(m, V(rad * 0.66f, rad * 0.58f, rad * 0.66f), C(0.045f, 0.055f, 0.030f), 6, 4);       // dark heart, so no light shows through
+                k.Ball(m, V(rad * 0.66f, rad * 0.58f, rad * 0.66f), C(0.045f, 0.055f, 0.030f), far ? 4 : 6, far ? 3 : 4);       // dark heart, so no light shows through
                 for (int q = 0; q < 34; q++)
                 {
                     float y = 1f - 1.75f * (q + 0.5f) / 34f, s = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y)), a = q * 2.399963f + F();
@@ -151,6 +165,7 @@ namespace Duskline
                     Color col = Color.Lerp(cool, warm, tone); if (F() < 0.14f) col = Color.Lerp(col, gold, 0.7f);
                     float deep = Mathf.Clamp01((G.Dist(p, core) - 0.5f) / 1.6f); col = C(col.r * (0.45f + 0.75f * deep), col.g * (0.45f + 0.75f * deep), col.b * (0.45f + 0.75f * deep));
                     Vector3 nn = G.Norm(p - core + G.Up * 0.5f);
+                    if (far) { if (q % 3 != 0) continue; w *= 1.8f; }
                     // A bent leaf spray: two triangles sharing a spine, seen from both sides
                     int i0 = k.Vert(p - x * w * 1.3f, nn, col), i1 = k.Vert(p + z * w * 0.8f + d * 0.05f, nn, col), i2 = k.Vert(p + x * w * 1.3f, nn, col), i3 = k.Vert(p - z * w * 0.8f + d * 0.05f, nn, col);
                     k.i.AddRange(new[] { i0, i1, i2, i0, i2, i3, i0, i2, i1, i0, i3, i2 });
@@ -171,11 +186,20 @@ namespace Duskline
             Color dark = C(0.10f, 0.08f, 0.13f);
             // Merged by quarter, so whole groups can be culled.
             var by = new Dictionary<int, MeshKit>();
-            var shapes = new MeshKit[4]; var r = new City.Rng(77);
-            for (int q = 0; q < shapes.Length; q++) { shapes[q] = new MeshKit(); Leaves(shapes[q], r); }
-            int count = 0;
-            foreach (City.Tree t in city.trees) Append(Kit(by, t.at), shapes[count++ % shapes.Length], new Xform(new Basis(G.Up, t.turn * G.Tau), t.at), t.size);
-            foreach (var kv in by) Looks.Put("Trees " + kv.Key, root, kv.Value.Done("Trees " + kv.Key), prop);
+            var shapes = new MeshKit[4];
+            var whole = new Dictionary<int, GameObject>(); Groves.Clear();
+            for (int far = 0; far < 2; far++)
+            {
+                by.Clear();
+                for (int q = 0; q < shapes.Length; q++) { shapes[q] = new MeshKit(); Leaves(shapes[q], new City.Rng((uint)(77 + q)), far == 1); }
+                int count = 0;
+                foreach (City.Tree t in city.trees) Append(Kit(by, t.at), shapes[count++ % shapes.Length], new Xform(new Basis(G.Up, t.turn * G.Tau), t.at), t.size);
+                foreach (var kv in by)
+                {
+                    Mesh m = kv.Value.Done("Trees " + kv.Key); GameObject go = Looks.Put("Trees " + kv.Key + (far == 1 ? " far" : ""), root, m, prop);
+                    if (far == 0) whole[kv.Key] = go; else { go.SetActive(false); Groves.Add(new Grove { at = m.bounds, near = whole[kv.Key], far = go }); }
+                }
+            }
 
             by.Clear();
             var lamp = new MeshKit();

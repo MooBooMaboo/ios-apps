@@ -29,6 +29,7 @@ namespace DusklineChecks
             if (a[0] == "city") City_(dir, a);
             if (a[0] == "body") Body_(dir, a);
             if (a[0] == "game") Game_(dir, a);
+            if (a[0] == "room") Room_(dir, a);
         }
 
         static void City_(string dir, string[] a)
@@ -47,13 +48,14 @@ namespace DusklineChecks
                 ["cars"] = (new Vector3(9.5f, 1.7f, 70), new Vector3(2, 0.8f, 52)), ["rail"] = (new Vector3(Movers.Rail.X + 14, 22, 60), new Vector3(Movers.Rail.X, 13, 20)) };
             foreach (string t in a.Length > 2 ? a[2].Split(',') : new[] { "dusk" })
             {
+                Vector3 tr = new Vector3(Movers.Rail.X + Movers.Rail.TRACK, Movers.Rail.FLOOR, movers.rail.z[1]); views["train"] = (tr + new Vector3(9f, 3.5f, 14f), tr + new Vector3(0, 1.0f, -4f)); views["trainside"] = (tr + new Vector3(6f, 2.2f, 0.5f), tr + new Vector3(0, 1.8f, 0));
                 w.Restart(); day.SetTime(t, true); Console.WriteLine($"{t} shadow map {w.ElapsedMilliseconds} ms");
                 Shader.SetGlobalVector("_Clock", new Vector4(12f, 0, 0, 0));
                 foreach (var v in views)
                 {
                     if (a.Length > 3 && Array.IndexOf(a[3].Split(','), v.Key) < 0) continue;
                     Look(v.Value.Item1, v.Value.Item2);
-                    Graphics.Sent.Clear(); traffic.Draw(v.Value.Item1, G.Norm(v.Value.Item2 - v.Value.Item1));
+                    Graphics.Sent.Clear(); CityMesh.Thin(v.Value.Item1); traffic.Draw(v.Value.Item1, G.Norm(v.Value.Item2 - v.Value.Item1));
                     Frame.Dump(Path.Combine(dir, $"{t}_{v.Key}.json"), Cam);
                 }
             }
@@ -135,6 +137,21 @@ namespace DusklineChecks
                 // The autopilot's hands on the mouse: look where it looks, press what it presses.
                 g.auto = true; Go(1f); if (which.Contains("outside")) g.outside = true;
                 int n = a.Length > 4 ? int.Parse(a[4]) : 8; for (int k = 0; k < n; k++) { Go(0.55f); g.hud.sheet.Show(true); g.map.sheet.Show(true); g.hud.Put(G.Len(g.player.vel), g.run, "", false, 60f, 0); g.map.Draw(U.Pos(Cam.transform.position), U.Pos(Cam.transform.forward) - G.Up * Cam.transform.forward.y, g.run, g.city); Shot((g.outside ? "out_" : "swing_") + k); }
+            }
+        }
+
+        /// The apartment from fixed spots: x, height above the floor, z, then the same for what to look at.
+        static void Room_(string dir, string[] a)
+        {
+            var root = new GameObject("Duskline").transform; var g = new Game(root, Cam, new Inputs()) { keep = false };
+            g.light.SetTime(a.Length > 2 ? a[2] : "dusk", true); Cam.fieldOfView = 70f; Cam.nearClipPlane = 0.04f; Cam.farClipPlane = 4500f;
+            for (int k = 0; k < 40; k++) { Graphics.Sent.Clear(); g.Tick(1f / 72f); }
+            int n = 0;
+            foreach (float[] q in new[] { new[] { 21.6f, 1.65f, 428.6f, 14.5f, 1.1f, 430.6f }, new[] { 18.6f, 1.6f, 427.2f, 22.6f, 0.9f, 433f }, new[] { 17.6f, 1.6f, 429f, 25f, 0.8f, 427.2f }, new[] { 20.5f, 1.6f, 430.6f, 15f, 1.0f, 425.6f }, new[] { 18.2f, 1.5f, 430f, 13.4f, 1.3f, 433f }, new[] { 10.2f, 1.6f, 427.6f, 20f, 1.0f, 431f } })
+            {
+                Vector3 e = new Vector3(q[0], q[1] + City.FLOOR, q[2]), t = new Vector3(q[3], q[4] + City.FLOOR, q[5]);
+                Cam.transform.position = U.Pos(e); { Vector3 z = G.Norm(e - t), x = G.Norm(G.Cross(G.Up, z)); Cam.transform.rotation = U.Rot(new Basis { x = x, y = G.Cross(z, x), z = z }); } Shader.SetGlobalVector("_WorldSpaceCameraPos", U.Pos(e));
+                Frame.Dump(Path.Combine(dir, "room_" + n++ + ".json"), Cam);
             }
         }
     }

@@ -467,7 +467,7 @@ namespace Duskline
             Shader.SetGlobalFloat("_Street", Mathf.Exp(-Mathf.Max(eye.y - 2f, 0f) * 0.10f));
             Shader.SetGlobalVector("_Clock", new Vector4(time % 2000f, 0, 0, 0));
             light.Update(dt);
-            _home.Update(eye);
+            _home.Update(eye); CityMesh.Thin(eye);
             _traffic.Draw(eye, who.WorldDir(outside ? Basis.Euler(_lookPitch, _lookYaw, 0).z * -1f : head.b.z * -1f));
 
             for (int i = 0; i < 2; i++)

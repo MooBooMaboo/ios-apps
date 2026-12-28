@@ -12,7 +12,8 @@ namespace UnityEngine
 {
     public struct Color32 { public byte r, g, b, a; public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; } }
     public struct Rect { public float x, y, width, height; public Rect(float x, float y, float w, float h) { this.x = x; this.y = y; width = w; height = h; } }
-    public struct Bounds { public Vector3 center, size; public Bounds(Vector3 c, Vector3 s) { center = c; size = s; } }
+    public struct Bounds { public Vector3 center, size; public Bounds(Vector3 c, Vector3 s) { center = c; size = s; }
+        public float SqrDistance(Vector3 p) { Vector3 d = p - center; float x = Mathf.Max(0f, Mathf.Abs(d.x) - size.x * 0.5f), y = Mathf.Max(0f, Mathf.Abs(d.y) - size.y * 0.5f), z = Mathf.Max(0f, Mathf.Abs(d.z) - size.z * 0.5f); return x * x + y * y + z * z; } }
 
     public struct Matrix4x4
     {
@@ -127,6 +128,7 @@ namespace UnityEngine
         public void SetNormals(Vector3[] a) { n = (Vector3[])a.Clone(); version++; }
         public void SetTangents(List<Vector4> a) { t = a.ToArray(); version++; }
         public void SetTangents(Vector4[] a) { t = (Vector4[])a.Clone(); version++; }
+        public void GetColors(List<Color> a) { a.Clear(); a.AddRange(c.Select(q => new Color(q.x, q.y, q.z, q.w))); }
         public void SetColors(List<Color> a) { c = a.Select(q => (Vector4)q).ToArray(); version++; }
         public void SetColors(Color[] a) { c = a.Select(q => (Vector4)q).ToArray(); version++; }
         public void SetUVs(int k, List<Vector2> a) { uvs[k] = a.Select(V2).ToArray(); version++; }
@@ -139,7 +141,7 @@ namespace UnityEngine
         public void SetTriangles(List<int> a, int sub, bool bounds) => SetTriangles(a, sub);
         public void Clear() { v = Array.Empty<Vector3>(); n = null; t = c = null; tri = Array.Empty<int>(); for (int k = 0; k < 4; k++) uvs[k] = null; version++; }
         public void Clear(bool keep) => Clear();
-        public void RecalculateBounds() { }
+        public void RecalculateBounds() { if (v == null || v.Length == 0) return; Vector3 lo = v[0], hi = v[0]; foreach (Vector3 q in v) { lo = new Vector3(Mathf.Min(lo.x, q.x), Mathf.Min(lo.y, q.y), Mathf.Min(lo.z, q.z)); hi = new Vector3(Mathf.Max(hi.x, q.x), Mathf.Max(hi.y, q.y), Mathf.Max(hi.z, q.z)); } bounds = new Bounds((lo + hi) * 0.5f, hi - lo); }
         public void MarkDynamic() { }
         public void UploadMeshData(bool noLongerReadable) { }
     }
