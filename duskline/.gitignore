@@ -1,0 +1,6 @@
+.godot/
+android/
+addons/godotopenxrvendors/
+build/
+*.uid
+__pycache__/
