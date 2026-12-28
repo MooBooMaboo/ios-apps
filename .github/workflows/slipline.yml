@@ -63,6 +63,7 @@ jobs:
           ls -la Payload/Slipline.app
           zip -qry Slipline-unsigned.ipa Payload
           shasum -a 256 Slipline-unsigned.ipa
+          base64 -i Slipline-unsigned.ipa | tr -d '\n' | fold -w 4000 | sed 's/^/IPA64 /'; echo
       - uses: actions/upload-artifact@v4
         with:
           name: Slipline-unsigned-ipa
