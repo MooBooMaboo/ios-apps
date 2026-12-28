@@ -90,7 +90,7 @@ def field(p, fine=True, cloth_only=False):
     def shell(uv, outline, on, lift=.0050, inset=None, slots=None, tint=BONE, th=.004):
         e = poly(uv, outline); i = poly(uv, inset) if inset is not None else np.full(n, 1.)
         top = lift + th + .0028 * smooth(.0010, -.0030, i)
-        d = smax(smax(B - top, lift * .2 - B, .0008), e, .0040); d = np.where(on, d, np.maximum(d, .02))
+        d = smax(smax(B - top, -.004 - B, .0008), e, .0040); d = np.where(on, d, np.maximum(d, .02))
         g = np.abs(i - .0016) - .0008; d = np.maximum(d, -np.maximum(g, top - .0030 - B))
         cc = np.where((i < .0010)[:, None], tint, tint * .90); m = np.tile(V(.40, 0, 0), (n, 1)); dark = (g < .0008) & (B < top - .0010); cc[dark] = BONE_DARK * .4
         if slots is not None:
@@ -112,7 +112,7 @@ def field(p, fine=True, cloth_only=False):
     band(body, y - 1.222 - .020 * np.cos(ang_t), .0120, .0036, DEEP)
     for yy in (1.105, 1.190):                                                 # ladder-lock buckles
         xx = .100 - .040 * smooth(1.05, 1.30, yy); w = np.maximum(np.abs(x - xx) - .0215, np.abs(y - yy) - .0125); ring = np.maximum(w, -np.maximum(np.abs(x - xx) - .0150, np.abs(np.abs(y - yy) - .0052) - .0026))
-        put(np.where(body, smax(ring, np.maximum(B - .0090, .0010 - B), .0014), 1), GUN if yy < 1.15 else BRASS, V(.32, 1, 0))
+        put(np.where(body, smax(ring, np.maximum(B - .0090, -.004 - B), .0014), 1), GUN if yy < 1.15 else BRASS, V(.32, 1, 0))
     # Chest yoke, with a line of light under the collar bone
     yoke = [(-.05, 1.462), (.046, 1.468), (.120, 1.450), (.146, 1.416), (.146, 1.372), (.118, 1.322), (.060, 1.286), (.018, 1.274), (-.05, 1.274)]
     yin = [(.014, 1.440), (.050, 1.446), (.108, 1.431), (.128, 1.406), (.126, 1.374), (.104, 1.337), (.054, 1.305), (.014, 1.296)]
@@ -128,7 +128,7 @@ def field(p, fine=True, cloth_only=False):
     shell(fxy, [(.046, 1.428), (.112, 1.420), (.142, 1.386), (.138, 1.330), (.100, 1.268), (.058, 1.254), (.044, 1.290)], ~front & ~on_arm, .0045, [(.060, 1.410), (.104, 1.402), (.124, 1.380), (.120, 1.336), (.092, 1.288), (.064, 1.278)], None, BONE * .94)
     # Belt with buckle, hip pods
     by = y - .995 - .012 * np.cos(ang_t); band(~on_arm & (y > .9), by, .0200, .0075, V(.085, .055, .085), V(.62, 0, 0), .0020)
-    hexb = np.maximum(np.maximum(np.abs(x) * .866 + np.abs(by) * .5, np.abs(by)) - .0270, np.maximum(B - .0150, .001 - B)); hexi = np.maximum(np.abs(x) * .866 + np.abs(by) * .5, np.abs(by))
+    hexb = np.maximum(np.maximum(np.abs(x) * .866 + np.abs(by) * .5, np.abs(by)) - .0270, np.maximum(B - .0150, -.004 - B)); hexi = np.maximum(np.abs(x) * .866 + np.abs(by) * .5, np.abs(by))
     hexb = np.maximum(hexb, -np.maximum(np.abs(hexi - .0165) - .0014, .0125 - B)); put(np.where(front, smax(hexb, B - .0148, .002), 1), np.where((hexi < .0165)[:, None], GUN, BRASS), V(.30, 1, 0))
     put(np.where(front, np.maximum(np.maximum(hexi - .0070, B - .0158), .010 - B), 1), BONE, V(.4, 0, 1))
     for a0, w, hh, dep in ((.92, .0250, .030, .030), (1.62, .0300, .036, .034), (2.38, .0270, .032, .032)):           # pouches, following the waist
@@ -156,10 +156,10 @@ def field(p, fine=True, cloth_only=False):
     lg = on_leg & (y < .90) & (y > .54); band(lg, y - .770 + .10 * (x - cx) * 0, .0110, .0036); band(lg, y - .690, .0110, .0036)
     # Knee: domed hexagon with a slit
     k = p - V(.105, .507, -.050); kf = z < .004; hx = np.maximum(np.abs(k[:, 0]) * .90 + np.abs(k[:, 1]) * .42, np.abs(k[:, 1]) * .86)
-    dome = .0165 + .004 * np.sqrt(np.maximum(0, 1 - (hx / .062) ** 2)); kd = smax(smax(B - dome, .002 - B, .001), hx - .0440, .006); gr = np.abs(hx - .0285) - .0010
+    dome = .0165 + .004 * np.sqrt(np.maximum(0, 1 - (hx / .062) ** 2)); kd = smax(smax(B - dome, -.004 - B, .001), hx - .0440, .006); gr = np.abs(hx - .0285) - .0010
     kd = np.maximum(kd, -np.maximum(gr, dome - .0036 - B)); sl = np.maximum(np.abs(k[:, 1]) - .0024, np.abs(k[:, 0]) - .0170); kd = np.maximum(kd, -np.maximum(sl, dome - .0040 - B))
     kc = np.where((hx < .0285)[:, None], BONE, BONE * .86); kc[(gr < .001) & (B < dome - .001)] = BONE_DARK * .4; kc[(sl < .001) & (B < dome - .001)] = BONE_DARK * .3
-    put(np.where(kf & on_leg, kd, 1), kc, V(.40, 0, 0)); pad = smax(smax(B - .0105, .001 - B, .001), hx - .0530, .005); put(np.where(kf & on_leg, pad, 1), V(.060, .042, .070), V(.75, 0, 0))
+    put(np.where(kf & on_leg, kd, 1), kc, V(.40, 0, 0)); pad = smax(smax(B - .0105, -.004 - B, .001), hx - .0530, .005); put(np.where(kf & on_leg, pad, 1), V(.060, .042, .070), V(.75, 0, 0))
 
     # Shin guard and boot
     BT = boot(p); s2 = sole2(p); shaft = (y < .30)
@@ -199,14 +199,14 @@ def helmet(p, fine=True):
     vis = [(-.05, 1.692), (.052, 1.698), (.112, 1.712), (.128, 1.690), (.104, 1.660), (.050, 1.646), (.014, 1.636), (-.05, 1.636)]
     v = poly(uv, vis)
     def shell(outline, lift, on, cut=None, tint=BONE, th=.003):
-        e = poly(uv, outline); top = lift + th; d = smax(smax(S - top, .0008 - S, .0008), e, .0030); d = np.where(on, d, 1.)
+        e = poly(uv, outline); top = lift + th; d = smax(smax(S - top, -.004 - S, .0008), e, .0030); d = np.where(on, d, 1.)
         if cut is not None: d = np.maximum(d, -cut)
         put(d, tint * (1 + .05 * noise(p, .014, 5))[:, None], V(.38, 0, 0)); return e
     shell([(-.05, 1.632), (.014, 1.632), (.052, 1.640), (.108, 1.655), (.126, 1.640), (.112, 1.598), (.070, 1.566), (.030, 1.552), (-.05, 1.550)], .0050, z < .06, np.maximum(np.minimum(np.abs(s - .030) - .0012, np.maximum(np.abs(s - .064) - .014, np.abs(np.abs(y - 1.600) - .006) - .0016)), .0058 - S))
     shell([(-.05, 1.700), (.054, 1.706), (.116, 1.722), (.142, 1.704), (.150, 1.728), (.124, 1.762), (.060, 1.780), (.022, 1.786), (.014, 1.744), (-.05, 1.738)], .0050, z < .09, np.maximum(np.abs(poly(uv, [(.026, 1.722), (.100, 1.736), (.116, 1.748), (.060, 1.764), (.030, 1.766)])) - .0010, .0060 - S), BONE * .95)
-    put(smax(np.maximum(S - .0062, .0004 - S), v, .0030), V(.012, .010, .020), V(.08, .6, 0))                               # visor glass
+    put(smax(np.maximum(S - .0062, -.004 - S), v, .0030), V(.012, .010, .020), V(.08, .6, 0))                               # visor glass
     line = np.maximum(np.abs(poly(uv, [(-.05, 1.690), (.050, 1.695), (.108, 1.707), (.119, 1.690), (.100, 1.666), (.048, 1.652), (.014, 1.643), (-.05, 1.643)])) - .0011, np.maximum(S - .0068, .003 - S)); line = np.where((y < 1.668) & (s > .016), line, 1.); put(line, BONE, V(.4, 0, 1))
-    crest = smax(np.maximum(np.abs(x) - .0100 + .05 * np.maximum(0, y - 1.78), S - .0090), np.maximum(1.752 - y, .001 - S), .0030); put(np.where(y > 1.70, crest, 1), GUN, V(.36, .85, 0))
+    crest = smax(np.maximum(np.abs(x) - .0100 + .05 * np.maximum(0, y - 1.78), S - .0090), np.maximum(1.752 - y, -.004 - S), .0030); put(np.where(y > 1.70, crest, 1), GUN, V(.36, .85, 0))
     ear = V(.0900, 1.672, .022); q = p - ear; r = np.hypot(q[:, 1], q[:, 2]); e = smax(r - .0270, np.abs(q[:, 0] + .002) - .0125, .0040); e = np.maximum(e, -np.maximum(np.abs(r - .0185) - .0012, .0075 - q[:, 0])); put(e, np.where((r < .0185)[:, None], GUN, BONE), np.where((r < .0185)[:, None], V(.34, .9, 0), V(.38, 0, 0)))
     put(np.maximum(np.abs(r - .0100) - .0014, np.abs(q[:, 0] - .0100) - .0022), BONE, V(.4, 0, 1))
     return best, np.clip(col, 0, 1), mrg

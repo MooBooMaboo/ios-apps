@@ -52,6 +52,7 @@ namespace Duskline
                 for (int fi = 0; fi < 6; fi++)
                 {
                     if (fi == 5 && p.lo.y < 0.5f) continue;
+                    if (fi == 4 && p.rim > 0f) { Rim(p, pos, nor, col, uv, uv1, uv2, idx); continue; }
                     bool flat = fi >= 4;
                     Vector3 n = Normals[fi];
                     float wide = flat || n.z != 0f ? size.x : size.z, tall = flat ? size.z : size.y;
@@ -75,6 +76,23 @@ namespace Duskline
             m.SetTriangles(idx, 0);
             m.RecalculateBounds();
             return m;
+        }
+
+        /// The top of a cornice: a coping round the edge, open to the roof inside.
+        static void Rim(City.Part p, List<Vector3> pos, List<Vector3> nor, List<Color> col, List<Vector2> uv, List<Vector2> uv1, List<Vector4> uv2, List<int> idx)
+        {
+            void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 n)
+            {
+                int at = pos.Count;
+                foreach (Vector3 q in new[] { a, b, c, d }) { pos.Add(U.Pos(q)); nor.Add(U.Pos(n)); col.Add(C(p.tint)); uv.Add(new Vector2(q.x * 0.5f, q.z * 0.5f)); uv1.Add(new Vector2(1, 1)); uv2.Add(new Vector4((int)p.style, p.seed, p.sun, 0)); }
+                bool ok = G.Dot(G.Cross(b - a, c - a), n) < 0f;
+                idx.Add(at); idx.Add(ok ? at + 1 : at + 2); idx.Add(ok ? at + 2 : at + 1); idx.Add(at); idx.Add(ok ? at + 2 : at + 3); idx.Add(ok ? at + 3 : at + 2);
+            }
+            float y = p.hi.y, w = p.rim, low = y - 0.16f; Vector3 A = p.lo, B = p.hi; float ax = A.x + w, az = A.z + w, bx = B.x - w, bz = B.z - w;
+            Quad(V(A.x, y, A.z), V(B.x, y, A.z), V(bx, y, az), V(ax, y, az), G.Up); Quad(V(B.x, y, A.z), V(B.x, y, B.z), V(bx, y, bz), V(bx, y, az), G.Up);
+            Quad(V(B.x, y, B.z), V(A.x, y, B.z), V(ax, y, bz), V(bx, y, bz), G.Up); Quad(V(A.x, y, B.z), V(A.x, y, A.z), V(ax, y, az), V(ax, y, bz), G.Up);
+            Quad(V(ax, low, az), V(bx, low, az), V(bx, y, az), V(ax, y, az), V(0, 0, 1)); Quad(V(ax, low, bz), V(bx, low, bz), V(bx, y, bz), V(ax, y, bz), V(0, 0, -1));
+            Quad(V(ax, low, az), V(ax, low, bz), V(ax, y, bz), V(ax, y, az), V(1, 0, 0)); Quad(V(bx, low, az), V(bx, low, bz), V(bx, y, bz), V(bx, y, az), V(-1, 0, 0));
         }
 
         static void Ground(Transform root)

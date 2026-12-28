@@ -25,7 +25,7 @@ namespace Duskline
         public static bool IsPark(int i, int j) => (i == 2 && j == 1) || (i == -3 && j == -3);
         static readonly Vector3 Amber = V(0.86f, 0.56f, 0.20f);
 
-        public struct Part { public Vector3 lo, hi, tint; public Style style; public float sun, seed; }
+        public struct Part { public Vector3 lo, hi, tint; public Style style; public float sun, seed, rim; }     // rim: an open top with an edge this wide
         public struct Tree { public Vector3 at; public float size, turn; }
         public struct Lamp { public float x, z, side; }
         public struct Mast { public Vector3 at; public float height; }
@@ -116,7 +116,8 @@ namespace Duskline
                 double top = h;
                 if (t < tiers - 1) top = h * (tiers == 3 ? (t == 0 ? 0.46 : 0.8) : 0.62) * (0.9 + _r.Next() * 0.2);
                 Solid(VD(a, y, b), VD(c, top, d), style, tint, sun, sd);
-                Deco(VD(a - 0.45, top - 0.9, b - 0.45), VD(c + 0.45, top + 0.35, d + 0.45), Style.Plain, trim, sun);      // cornice
+                Deco(VD(a - 0.45, top - 0.9, b - 0.45), VD(c + 0.45, top + 0.14, d + 0.45), Style.Plain, trim, sun);      // cornice
+                if (!_mute) { Part q = parts[parts.Count - 1]; q.rim = 0.45f; parts[parts.Count - 1] = q; }          // open in the middle: you stand on the roof itself
                 if (t == 0 && style != Style.Glass) Deco(VD(a - 0.3, 5.0, b - 0.3), VD(c + 0.3, 5.7, d + 0.3), Style.Plain, trim, sun);
                 y = top;
                 if (t < tiers - 1)

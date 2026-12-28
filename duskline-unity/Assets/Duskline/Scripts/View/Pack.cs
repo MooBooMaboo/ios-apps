@@ -1,0 +1,102 @@
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace Duskline
+{
+    /// Loads a model packed by Tools/pack_models.py: bones, and meshes with everything the suit shader needs.
+    public class Pack
+    {
+        public class Bone { public string name; public int parent; public Vector3 at; public Quaternion turn; public Transform t; }
+        public readonly List<Bone> bones = new List<Bone>();
+        public readonly Dictionary<string, int> bone = new Dictionary<string, int>();
+        public readonly Dictionary<string, Mesh> meshes = new Dictionary<string, Mesh>();
+        readonly HashSet<string> _skinned = new HashSet<string>();
+
+        static string Word(BinaryReader r) => System.Text.Encoding.UTF8.GetString(r.ReadBytes(r.ReadByte()));
+        static Vector3 V3(BinaryReader r) => new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+
+        public Pack(string path)
+        {
+            TextAsset file = Resources.Load<TextAsset>("Models/" + path);
+            if (file == null) { Debug.LogError("Duskline: model " + path + " is missing from Resources/Models"); return; }
+            using (var r = new BinaryReader(new MemoryStream(file.bytes)))
+            {
+                r.ReadInt32();
+                int nb = r.ReadInt32();
+                for (int k = 0; k < nb; k++)
+                {
+                    var b = new Bone { name = Word(r), parent = r.ReadInt32(), at = V3(r), turn = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle()) };
+                    bone[b.name] = k; bones.Add(b);
+                }
+                int nm = r.ReadInt32();
+                for (int k = 0; k < nm; k++) Read(r);
+            }
+        }
+
+        void Read(BinaryReader r)
+        {
+            string name = Word(r); int nv = r.ReadInt32(), ni = r.ReadInt32(); bool skin = r.ReadInt32() != 0;
+            var idx = new int[ni]; for (int k = 0; k < ni; k++) idx[k] = r.ReadInt32();
+            var v = new Vector3[nv]; for (int k = 0; k < nv; k++) v[k] = U.Pos(V3(r));
+            var n = new Vector3[nv]; for (int k = 0; k < nv; k++) n[k] = U.Pos(V3(r));
+            var t = new Vector4[nv]; for (int k = 0; k < nv; k++) { Vector3 q = U.Pos(V3(r)); t[k] = new Vector4(q.x, q.y, q.z, r.ReadSingle()); }
+            var uv = new Vector2[nv]; for (int k = 0; k < nv; k++) uv[k] = new Vector2(r.ReadSingle(), r.ReadSingle());
+            var c = new Color[nv]; for (int k = 0; k < nv; k++) c[k] = new Color(r.ReadSingle(), 0, 0, 1);
+            var m = new Mesh { name = name, indexFormat = nv > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
+            m.SetVertices(v); m.SetNormals(n); m.SetTangents(t); m.SetUVs(0, uv); m.SetColors(c); m.SetTriangles(idx, 0);
+            if (skin)
+            {
+                byte[] j = r.ReadBytes(nv * 4); var w = new BoneWeight[nv];
+                for (int k = 0; k < nv; k++) w[k] = new BoneWeight { boneIndex0 = j[k * 4], boneIndex1 = j[k * 4 + 1], boneIndex2 = j[k * 4 + 2], boneIndex3 = j[k * 4 + 3], weight0 = r.ReadSingle(), weight1 = r.ReadSingle(), weight2 = r.ReadSingle(), weight3 = r.ReadSingle() };
+                m.boneWeights = w;
+                var bind = new Matrix4x4[bones.Count]; var pose = new Matrix4x4[bones.Count];
+                for (int k = 0; k < bones.Count; k++)
+                {
+                    Matrix4x4 l = Matrix4x4.TRS(U.Pos(bones[k].at), U.Rot(bones[k].turn), Vector3.one);
+                    pose[k] = bones[k].parent < 0 ? l : pose[bones[k].parent] * l;
+                    bind[k] = pose[k].inverse;
+                }
+                m.bindposes = bind;
+                _skinned.Add(name);
+            }
+            m.RecalculateBounds();
+            meshes[name] = m;
+        }
+
+        /// Puts the skeleton under a parent, once.
+        public void Rig(Transform root)
+        {
+            foreach (Bone b in bones)
+            {
+                b.t = new GameObject(b.name).transform;
+                b.t.SetParent(b.parent < 0 ? root : bones[b.parent].t, false);
+                b.t.localPosition = U.Pos(b.at); b.t.localRotation = U.Rot(b.turn);
+            }
+        }
+
+        public Renderer Put(string mesh, Transform parent, Material mat)
+        {
+            Mesh m = meshes[mesh];
+            if (!_skinned.Contains(mesh)) return Looks.Put(mesh, parent, m, mat).GetComponent<MeshRenderer>();
+            var go = new GameObject(mesh); go.transform.SetParent(parent, false);
+            var s = go.AddComponent<SkinnedMeshRenderer>();
+            var t = new Transform[bones.Count]; for (int k = 0; k < t.Length; k++) t[k] = bones[k].t;
+            s.sharedMesh = m; s.bones = t; s.rootBone = parent; s.sharedMaterial = mat;
+            s.localBounds = new Bounds(Vector3.zero, Vector3.one * 6f);              // always near the camera: never worth culling
+            s.quality = SkinQuality.Bone4; s.skinnedMotionVectors = false;
+            Looks.Quiet(s);
+            return s;
+        }
+
+        public static Material Suit(string set)
+        {
+            Material m = Looks.Make("Suit");
+            m.SetTexture("_AlbedoTex", Resources.Load<Texture2D>("Textures/" + set + "_albedo"));
+            m.SetTexture("_OrmTex", Resources.Load<Texture2D>("Textures/" + set + "_orm"));
+            m.SetTexture("_NormalTex", Resources.Load<Texture2D>("Textures/" + set + "_normal"));
+            m.SetVector("_Left", Looks.Left); m.SetVector("_Right", Looks.Right);
+            return m;
+        }
+    }
+}

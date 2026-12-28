@@ -49,12 +49,12 @@ def main():
         n = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); o.modifiers.clear(); o.data = n; n.shade_smooth()
         bm = bmesh.new(); bm.from_mesh(n)                                                          # the cut edge goes back on the mirror plane
         for w in bm.verts:
-            if any(len(e.link_faces) == 1 for e in w.link_edges): w.co.x = 0
+            if abs(w.co.x) < .010 and any(len(e.link_faces) == 1 for e in w.link_edges): w.co.x = 0
         bm.to_mesh(n); bm.free(); return o
     def activate(o, mode='OBJECT'): bpy.ops.object.select_all(action='DESELECT'); o.select_set(True); bpy.context.view_layer.objects.active = o; bpy.ops.object.mode_set(mode=mode)
     h = .0022
-    v, f = surface(pool, 'body', (0, -.002, -.215), (.50, 1.525, .175), h); f = f[~(v[f][:, :, 1] > 1.520).any(1)]; body = obj('body', v, f, 11000); log('body', len(f))
-    v, f = surface(pool, 'helmet', (0, 1.515, -.125), (.125, 1.815, .140), .0016); helm = obj('helmet', v, f, 3000); log('helmet', len(f)); objs = [body, helm]
+    v, f = surface(pool, 'body', (0, -.002, -.215), (.50, 1.525, .175), h); f = f[~(v[f][:, :, 1] > 1.520).any(1)]; body = obj('body', v, f, 15000); log('body', len(f))
+    v, f = surface(pool, 'helmet', (0, 1.515, -.125), (.125, 1.815, .140), .0016); helm = obj('helmet', v, f, 6000); log('helmet', len(f)); objs = [body, helm]
     if size == -1: size = 0
     for o, a in ((body, 1.05), (helm, 1.1)): activate(o, 'EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.smart_project(angle_limit=a, island_margin=.002); bpy.ops.object.mode_set(mode='OBJECT')
     for o in objs:
