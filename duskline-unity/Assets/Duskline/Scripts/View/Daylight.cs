@@ -50,7 +50,7 @@ namespace Duskline
         float _k = 1f, _length = 2.6f, _held;
         int _step = 2;                                 // cycle: index of the time we are at
         readonly float[] _heights = new float[HW * HH];
-        readonly Texture2D _shadow, _sky, _map, _look;
+        readonly Texture2D _shadow, _sky, _map, _look, _noise;       // held here, or Unity would clear them out: shaders do not count as users
         const int LW = 32, LH = 128;                  // the painted sky
         readonly ushort[] _paint = new ushort[LW * LH * 4];
         Task<ushort[]> _baking; Vector3 _bakingFor;
@@ -79,11 +79,11 @@ namespace Duskline
             _sky.SetPixelData(BakeSky(), 0); _sky.Apply(false, false);
             _look = new Texture2D(LW, LH, TextureFormat.RGBAHalf, false, true) { name = "Sky colours", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             Shader.SetGlobalTexture("_SkyLook", _look);
-            var noise = new Texture2D(128, 128, TextureFormat.RGBA32, false, true) { name = "Noise", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
+            _noise = new Texture2D(128, 128, TextureFormat.RGBA32, false, true) { name = "Noise", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
             var dots = new Color32[128 * 128]; var dice = new City.Rng(4242); byte Roll() => (byte)(dice.Next() * 255.99);
             for (int q = 0; q < dots.Length; q++) { byte a = Roll(), b = Roll(), c = Roll(); dots[q] = new Color32(a, b, c, Roll()); }
-            noise.SetPixels32(dots); noise.Apply(false, true);
-            Shader.SetGlobalTexture("_NoiseMap", noise);
+            _noise.SetPixels32(dots); _noise.Apply(false, true);
+            Shader.SetGlobalTexture("_NoiseMap", _noise);
             Shader.SetGlobalTexture("_ShadowMap", _shadow);
             Shader.SetGlobalTexture("_SkyMap", _sky);
         }

@@ -38,4 +38,23 @@ namespace Duskline.Setup
 
         static void Tell(string text) { Debug.LogError("Duskline: " + text); if (!Application.isBatchMode) EditorUtility.DisplayDialog("Duskline", text, "OK"); }
     }
+
+    /// With Quest Pro on the list, Unity's OpenXR package makes every headset ask for eye tracking and marks it as required.
+    /// The game never looks at your eyes and Quest 3 has no eye tracking, so both lines go. Runs after the package has written its manifest.
+    class NoEyeTracking : UnityEditor.Android.IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 1000;
+
+        public void OnPostGenerateGradleAndroidProject(string library)
+        {
+            string path = Path.Combine(library, "xrmanifest.androidlib", "AndroidManifest.xml");
+            if (!File.Exists(path)) return;
+            var doc = new System.Xml.XmlDocument(); doc.Load(path);
+            var gone = new System.Collections.Generic.List<System.Xml.XmlNode>();
+            foreach (System.Xml.XmlNode n in doc.DocumentElement.ChildNodes)
+                if (n is System.Xml.XmlElement e && e.GetAttribute("name", "http://schemas.android.com/apk/res/android").IndexOf("eye_tracking", StringComparison.OrdinalIgnoreCase) >= 0) gone.Add(e);
+            foreach (System.Xml.XmlNode n in gone) doc.DocumentElement.RemoveChild(n);
+            if (gone.Count > 0) doc.Save(path);
+        }
+    }
 }

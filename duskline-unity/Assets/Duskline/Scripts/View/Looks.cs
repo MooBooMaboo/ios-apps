@@ -18,12 +18,16 @@ namespace Duskline
             return new Material(s) { enableInstancing = true };
         }
 
+        /// Unity throws away textures that only shaders point to (Main clears out unused assets once the city stands), so these are held on to here.
+        static readonly Texture2DArray[] _surfaces = new Texture2DArray[3];
+
         /// The tiling materials every wall, roof and street is covered with. One set for the whole game.
         public static void Surfaces()
         {
+            int n = 0;
             foreach (string s in new[] { "Look", "Form", "Weave" })
             {
-                var t = Resources.Load<Texture2DArray>("Textures/" + (s == "Look" ? "surface_look" : s == "Form" ? "surface_form_orm" : "weave_orm"));
+                Texture2DArray t = _surfaces[n++] = Resources.Load<Texture2DArray>("Textures/" + (s == "Look" ? "surface_look" : s == "Form" ? "surface_form_orm" : "weave_orm"));
                 if (t == null) Debug.LogError("Duskline: the surface textures were not imported as texture arrays. Run Duskline > Set up again.");
                 else Shader.SetGlobalTexture("_Surface" + s, t);
             }
