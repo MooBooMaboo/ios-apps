@@ -19,6 +19,12 @@ def rad(y): return .0228 + .0120 * np.clip((y - .045) / .19, 0, 1)
 def capsule(p, a, b, r):
     ab = b - a; t = np.clip(((p - a) @ ab) / (ab @ ab), 0, 1); return np.linalg.norm(p - a - t[:, None] * ab, axis=1) - r
 
+def sleeve(y, r, a, R):
+    """Padded rings, rounded off over the elbow. Tools/hero/build_hands.py puts a different one here."""
+    rib = np.abs(np.sin((y - .05) * np.pi / .0075)); end = np.maximum(y - .218, 0) * (.0340 / .0420)
+    d = np.maximum(np.hypot(r, end) - (R - .0006 + .0011 * np.sqrt(rib)), .050 - y)
+    knit = np.abs(np.sin(a * 62)); return d - .00005 * knit, KNIT[None] * (.55 + .55 * rib[:, None]) * (.75 + .35 * knit[:, None]), V(.88, 0, 0)
+
 def arm(p):
     x, y, z, r, a = polar(p); n = len(p); R = rad(y); best = np.full(n, 1e3, np.float32)
     col = np.zeros((n, 3), np.float32); mrg = np.zeros((n, 3), np.float32)
@@ -26,11 +32,7 @@ def arm(p):
         nonlocal best
         k = d < best; best = np.where(k, d, best); col[k] = c if np.ndim(c) == 1 else c[k]; mrg[k] = m if np.ndim(m) == 1 else m[k]
     arc = a * R
-    # Sleeve: padded rings, rounded off over the elbow
-    rib = np.abs(np.sin((y - .05) * np.pi / .0075)); end = np.maximum(y - .218, 0) * (.0340 / .0420)
-    d = np.maximum(np.hypot(r, end) - (R - .0006 + .0011 * np.sqrt(rib)), .050 - y)
-    knit = np.abs(np.sin(a * 62)); d = d - .00005 * knit
-    put(d, KNIT[None] * (.55 + .55 * rib[:, None]) * (.75 + .35 * knit[:, None]), V(.88, 0, 0))
+    d, c, m = sleeve(y, r, a, R); put(d, c, m)
 
     # Shell: an outline in (arc, y), lifted off the sleeve, chamfered, with grooves
     def shell(outline, lift, inset, groove_extra=None, th=.0024):

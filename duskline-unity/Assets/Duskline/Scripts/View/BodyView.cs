@@ -7,11 +7,13 @@ namespace Duskline
     /// Works in rig space: game axes, measured from the floor under the play space (Swinger.pos).
     public class BodyView
     {
-        // Joints of the model at rest: metres, +Y up, -Z forwards, right side. Same numbers as tools/body_sdf.py.
+        // Joints of the model at rest: metres, +Y up, -Z forwards, right side. Same numbers as Tools/hero/frames.py.
         static Vector3 V(float x, float y, float z) => new Vector3(x, y, z);
-        static readonly Vector3 HIP = V(0.092f, 0.925f, 0f), KNEE = V(0.105f, 0.500f, -0.004f), ANKLE = V(0.108f, 0.088f, 0.022f), BALL = V(0.118f, 0.030f, -0.105f);
-        static readonly Vector3 SHOULDER = V(0.185f, 1.420f, 0.015f), ARM = V(0.80f, -0.60f, 0f), PELVIS = V(0, 0.960f, 0.005f), SPINE = V(0, 1.045f, 0.005f), CHEST = V(0, 1.190f, 0.010f), NECK = V(0, 1.480f, 0.025f);
-        const float EYES = 1.655f, SOLE = 0.088f;
+        static readonly Vector3 HIP = V(0.1073f, 0.9591f, 0.0051f), KNEE = V(0.1439f, 0.5252f, -0.0278f), ANKLE = V(0.1979f, 0.0731f, -0.0128f), BALL = V(0.2019f, 0.028f, -0.1413f);
+        static readonly Vector3 SHOULDER = V(0.2167f, 1.4156f, -0.0188f), ARM = V(0.6654f, -0.7465f, 0f), PELVIS = V(0, 0.968f, 0.008f), SPINE = V(0, 1.055f, 0.020f), CHEST = V(0, 1.185f, 0.025f), NECK = V(0, 1.475f, 0.005f), SKULL = V(0, 1.595f, -0.032f), EYE = V(0, 1.655f, -0.130f);
+        const float EYES = 1.655f, SOLE = 0.0731f;
+        // The model stands with its feet apart; legs that hang free go straight down instead.
+        static readonly Vector3 THIGH = V(0.012f, -0.4346f, -0.020f), SHIN = V(0.004f, -0.4553f, 0.010f);
 
         /// One leg's shape in the air: thigh forwards, thigh outwards, knee, ankle (+ = toes up), thigh twist.
         struct Leg
@@ -41,10 +43,10 @@ namespace Duskline
         public float Phase => _phase;
         public float stepped;                                // set above zero when a foot comes down: how hard
 
-        readonly Pack _pack; readonly Material _suit; readonly Transform _helmet; readonly GameObject _helmetGo;
+        readonly Pack _pack; readonly Material _suit; readonly GameObject _mask;
         readonly Foot[] _feet = { new Foot(), new Foot() };
         readonly int[,] _limb = new int[2, 9];               // arm_h arm thigh_h thigh shin_h shin foot_h foot toe
-        readonly int _hips, _spine, _chest;
+        readonly int _hips, _spine, _chest, _neck, _head;
         Vector3 _hang = G.Down, _hangV, _accel, _was, _drift;
         float _phase, _gait, _slide, _time, _land, _landV, _lead = 1f, _curl, _curlV, _bob;
         bool _taut, _ground = true, _fresh = true;
@@ -55,8 +57,8 @@ namespace Duskline
             _pack = new Pack("body"); _pack.Rig(root);
             _suit = Pack.Suit("body");
             _pack.Put("body", root, _suit);
-            Renderer h = _pack.Put("helmet", root, _suit); _helmet = h.transform; _helmetGo = h.gameObject;
-            _hips = _pack.bone["hips"]; _spine = _pack.bone["spine"]; _chest = _pack.bone["chest"];
+            _mask = _pack.Put("helmet", root, _suit).gameObject;
+            _hips = _pack.bone["hips"]; _spine = _pack.bone["spine"]; _chest = _pack.bone["chest"]; _neck = _pack.bone["neck"]; _head = _pack.bone["head"];
             string[] names = { "arm_h", "arm", "thigh_h", "thigh", "shin_h", "shin", "foot_h", "foot", "toe" };
             for (int s = 0; s < 2; s++) for (int k = 0; k < 9; k++) _limb[s, k] = _pack.bone[names[k] + (s == 0 ? "_l" : "_r")];
             for (int s = 0; s < 2; s++) { Foot f = _feet[s]; f.x[0] = 0.1f; f.x[2] = 0.2f; }
@@ -224,8 +226,8 @@ namespace Duskline
             // A run twists the hips against the shoulders.
             hb = hb * new Basis(G.Up, Mathf.Sin(_phase * G.Tau) * 0.14f * _gait) * new Basis(G.Back, Mathf.Cos(_phase * G.Tau) * 0.05f * _gait);
 
-            Vector3 skull = head.o + head.b * (V(0, -0.105f, 0.080f) * s);
-            neck = skull + cb * (V(0, -0.080f, 0.006f) * s);
+            Vector3 skull = head.o + head.b * ((SKULL - EYE) * s);
+            neck = skull + cb * ((NECK - SKULL) * s);
             if (firstPerson) neck += cb.z * (0.085f * G.Smooth(0.15f, 0.95f, head.b.z.y) * s);      // looking down, your chest makes way for your feet
             chest = cb; pelvis = hb;
             Basis mb = Basis.Slerp(cb, hb, 0.5f);
@@ -234,9 +236,10 @@ namespace Duskline
             Put(_chest, cb, at); Put(_spine, mb, mid); Put(_hips, hb, hips);
             for (int i = 0; i < 2; i++) shoulder[i] = at + cb * ((Side(SHOULDER, i == 1 ? 1f : -1f) - CHEST) * s);
 
-            if (_helmetGo.activeSelf == firstPerson) _helmetGo.SetActive(!firstPerson);
-            U.PutLocal(_helmet, new Xform(head.b, head.o + head.b * (V(0, 0.005f, 0.070f) * s)));
-            _helmet.localScale = Vector3.one * s;
+            // The mask is one piece with the collar: the neck bends half way between the chest and the head.
+            if (_mask.activeSelf == firstPerson) _mask.SetActive(!firstPerson);
+            Basis nb = Basis.Slerp(cb, head.b, 0.5f); Vector3 stem = SKULL - NECK;
+            Put(_neck, new Basis(G.Arc(G.Norm(nb * stem), G.Norm(skull - neck)) * nb.Quat()), neck); Put(_head, head.b, skull);
         }
 
         /// y along up, facing as near to face as that allows.
@@ -328,7 +331,7 @@ namespace Duskline
                 }
                 if (f.x[2] < 0.03f) { f.x[2] = 0.03f; f.v[2] = Mathf.Max(f.v[2], 0f); }           // knees do not bend forwards
                 Basis tb = pelvis * new Basis(G.Back, f.x[1] * m) * new Basis(G.Right, f.x[0]) * new Basis(G.Up, f.x[4] * m), sb = tb * new Basis(G.Right, -f.x[2]), fb = sb * new Basis(G.Right, f.x[3]);
-                Vector3 kneeAir = joint + tb * ((Side(KNEE, m) - Side(HIP, m)) * s), ankleAir = kneeAir + sb * ((Side(ANKLE, m) - Side(KNEE, m)) * s);
+                Vector3 kneeAir = joint + tb * (Side(THIGH, m) * s), ankleAir = kneeAir + sb * (Side(SHIN, m) * s);
 
                 // 2. On something: where this foot belongs.
                 Vector3 pole = tb.z * -1f, ankle = ankleAir; Basis foot = fb; float toe = 0f, want = 0f;

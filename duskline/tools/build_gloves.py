@@ -157,7 +157,7 @@ def main():
             if sx < 0: o.data.transform(Matrix.Diagonal((-1, 1, 1, 1))); o.data.flip_normals()
             if src is body: o.parent = rig; md = o.modifiers.new('rig', 'ARMATURE'); md.object = rig
         bpy.ops.object.select_all(action='DESELECT'); [o.select_set(True) for o in made]
-        bpy.ops.export_scene.gltf(filepath=OUT + f'glove_{side}.glb', export_format='GLB', use_selection=True, export_yup=False, export_tangents=True, export_materials='PLACEHOLDER', export_animations=False, export_skins=True, export_all_influences=False, export_rest_position_armature=True)
+        [o.data.validate() for o in bpy.data.objects if o.type == 'MESH']; bpy.ops.export_scene.gltf(filepath=OUT + f'glove_{side}.glb', export_format='GLB', use_selection=True, export_yup=False, export_tangents=True, export_materials='PLACEHOLDER', export_animations=False, export_skins=True, export_all_influences=False, export_rest_position_armature=True)
         for o in made: bpy.data.objects.remove(o)
         log('exported', side, os.path.getsize(OUT + f'glove_{side}.glb') // 1024, 'KB')
 

@@ -29,7 +29,7 @@ def pack(src, dst):
     for q in meshes:
         p = j['meshes'][q['mesh']]['primitives'][0]; A = p['attributes']; idx = acc(p['indices']).reshape(-1, 3)[:, ::-1].astype('<i4'); pos = acc(A['POSITION'])
         nor = acc(A['NORMAL']).astype('<f4').copy(); tan = acc(A['TANGENT']).astype('<f4').copy()
-        if q['name'] == 'arm_mesh':                                                    # draw the sleeve out until it meets the elbow
+        if q['name'] == 'arm_mesh' and pos[:, 1].max() < .27:                          # an older, shorter sleeve: draw it out until it meets the elbow
             pos = pos.astype('<f4').copy(); far = pos[:, 1] > SLEEVE[0]; k = SLEEVE[1]
             pos[far, 1] = SLEEVE[0] + (pos[far, 1] - SLEEVE[0]) * k; nor[far, 1] /= k; nor /= np.maximum(np.linalg.norm(nor, axis=1, keepdims=True), 1e-9); tan[far, 1] *= k; tan[:, :3] /= np.maximum(np.linalg.norm(tan[:, :3], axis=1, keepdims=True), 1e-9)
         uv = acc(A['TEXCOORD_0']).astype('<f4').copy(); uv[:, 1] = 1 - uv[:, 1]

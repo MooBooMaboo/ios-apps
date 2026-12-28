@@ -1,6 +1,6 @@
 # Duskline, the Unity project
 
-A VR game about swinging between buildings on two winch lines. Runs natively on Quest 2, 3, 3S and Pro, and on a PC with mouse and keyboard.
+A VR game about swinging between buildings on two winch lines. Made for Quest 3, where it starts at full quality. It also runs natively on Quest 2, 3S and Pro, which step the detail down when they need to, and on a PC with mouse and keyboard.
 
 ## Open it
 
@@ -37,6 +37,18 @@ With Quest Link or Air Link running, and the Meta app set as the active OpenXR r
 
 Let go on the way up. Flips make some people queasy in VR: the menu has **Flips: legs only**, which keeps your view level.
 
+## The suit
+
+The hero's own suit is teal and white with orange cord, and it is original. To wear another one, put its files in `Assets/Duskline/Resources/OtherSuit`, in the same `Models` and `Textures` folders and under the same names. The game wears that suit for as long as the folder is there. Delete the folder, and the game's own suit is back. Git ignores the folder, so a suit you keep for yourself is not pushed with the project.
+
+A suit is one Python file with its colours and patterns, such as `Tools/hero/paint_rope.py`. `Tools/hero/build_hero.py` makes the body and mask from it, `Tools/hero/build_hands.py` the gloves and the shooters, and `Tools/pack_models.py` packs the result.
+
+## How it keeps its frame rate
+
+- What stands behind buildings, or is too far off to make out, is switched off and costs nothing to draw. `Scripts/View/Sight.cs` works it out as you move.
+- Things further away change to simpler shapes, and far neighbours are drawn as one. Cars have four levels.
+- When too many frames come late, the game steps the detail down until they do not. The steps are in `Scripts/Main.cs`.
+
 ## Where things are
 
 | | |
@@ -48,9 +60,12 @@ Let go on the way up. Flips make some people queasy in VR: the menu has **Flips:
 | `Assets/Duskline/Scripts/Main.cs` | The only component in the scene: headset and mouse input, haptics |
 | `Assets/Duskline/Resources` | Shaders, models, textures, sounds |
 | `Assets/Duskline/Editor` | First-time set up, import rules, the Duskline menu |
-| `Tools` | Python that made the models, sounds, lettering and the apartment's baked light |
-| `Checks` | Runs the game's code without Unity: `cd Checks`, then `dotnet run -c Release` |
+| `Tools` | Python that made the models, cars, surfaces, sounds, lettering and the apartment's baked light |
+| `Tools/hero` | Python that made the hero: body, mask, gloves and shooters |
+| `Checks` | Runs the game's code without Unity: `cd Checks`, then `dotnet run -c Release`. `cost.py` counts what a view costs to draw. |
 
 The city, traffic and body are built by code when the game starts, so the scene looks empty until you press Play.
 
 The lettering is Barlow Semi Condensed, used under the SIL Open Font License; the licence is in `Assets/Duskline/Resources/UI`.
+
+The hero's body starts from the MakeHuman base mesh, which its makers released into the public domain (CC0).

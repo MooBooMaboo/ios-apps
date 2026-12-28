@@ -8,7 +8,7 @@ namespace Duskline.Setup
     public class ImportRules : AssetPostprocessor
     {
         const string Root = "Assets/Duskline/Resources/";
-        public override uint GetVersion() => 5;
+        public override uint GetVersion() => 6;
         const int LAYERS = 14;                           // in the surface strips, side by side
 
         void OnPreprocessTexture() { if (assetPath.StartsWith(Root)) Texture((TextureImporter)assetImporter, assetPath); }
@@ -22,7 +22,7 @@ namespace Duskline.Setup
             t.textureType = TextureImporterType.Default;
             t.sRGBTexture = !Numbers(path);
             bool leaves = path.Contains("/leaves");
-            t.alphaSource = leaves ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None; t.alphaIsTransparency = false;
+            t.alphaSource = TextureImporterAlphaSource.FromInput; t.alphaIsTransparency = false;          // alpha is data too: the lamps on the shooters, the gaps in the leaves
             t.mipMapsPreserveCoverage = leaves; t.alphaTestReferenceValue = 0.42f;
             t.mipmapEnabled = !letters;
             t.wrapMode = letters || home || leaves ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
@@ -58,7 +58,7 @@ namespace Duskline.Setup
             foreach (string guid in AssetDatabase.FindAssets("t:Texture", new[] { Root.TrimEnd('/') }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (AssetImporter.GetAtPath(path) is TextureImporter t && (t.sRGBTexture == Numbers(path) || t.textureType != TextureImporterType.Default || path.Contains("/surface_") != (t.textureShape == TextureImporterShape.Texture2DArray) || !t.GetPlatformTextureSettings("Android").overridden)) t.SaveAndReimport();
+                if (AssetImporter.GetAtPath(path) is TextureImporter t && (t.sRGBTexture == Numbers(path) || t.alphaSource != TextureImporterAlphaSource.FromInput || t.textureType != TextureImporterType.Default || path.Contains("/surface_") != (t.textureShape == TextureImporterShape.Texture2DArray) || !t.GetPlatformTextureSettings("Android").overridden)) t.SaveAndReimport();
             }
         }
     }

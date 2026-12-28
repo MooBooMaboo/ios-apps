@@ -13,3 +13,6 @@
 /*.csproj
 .vs/
 .idea/
+# A suit you drop in for yourself stays on your own computer
+/Assets/Duskline/Resources/OtherSuit/
+/Assets/Duskline/Resources/OtherSuit.meta

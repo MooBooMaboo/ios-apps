@@ -4,7 +4,7 @@ namespace Duskline
 {
     public class Route { public string id, name, note; public int start; public float[] medals; public Vector3[] gates; }
 
-    /// Gate centres sit on street lines. Medal times come from the autopilot (Checks/): gold is its own time, rounded up.
+    /// Gate centres sit on street lines. Medal times come from the autopilot (Checks/): gold is a clean run of its, with no wall touched at a bad moment.
     public static class Routes
     {
         public const float GATE_R = 9f;

@@ -224,7 +224,7 @@ Shader "Duskline/Facade"
                             }
 
                             // Panes are never perfectly flat: each one mirrors a slightly different piece of the city across the street.
-                            float2 wave = (noise4(m * 1.7 + h * 9.0).xy - 0.5) * 0.88 * close, bend = (float2(h, h2) - 0.5 + wave) * 0.030 * (1.0 - blur);
+                            float2 wave = (noise4(m * 0.7 + h * 9.0).xy - 0.5) * 0.20 * close, bend = (float2(h, h2) - 0.5 + wave) * 0.030 * (1.0 - blur);
                             float3 gn = n + t * bend.x + up * bend.y, rf = v - gn * (2.0 * dot(v, gn));
                             half graze = 1.0 - max(-dot(v, n), 0.0), fr = 0.10 + 0.78 * graze * graze * graze * graze;
                             half3 mirror;

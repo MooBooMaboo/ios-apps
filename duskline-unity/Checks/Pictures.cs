@@ -135,6 +135,11 @@ namespace DusklineChecks
                 Vector3 h = sw.pos + new Vector3(0, 1.6f, 0);
                 foreach (var v in new[] { ("a", new Vector3(0.35f, 0.05f, -0.75f)), ("b", new Vector3(0.85f, 0.0f, 0.05f)), ("c", new Vector3(-0.4f, 0.1f, 0.75f)), ("d", new Vector3(0.25f, -0.35f, -0.65f)) }) { Look(h + v.Item2, h, 32f); Frame.Dump(Path.Combine(dir, "head_" + v.Item1 + ".json"), Cam); }
             }
+            if (which.Contains("hand"))
+            {
+                Reset(roof); Go(1f, null); Xform g = who.hands[1].at; Vector3 at = sw.pos + g.o; Vector3 B(float x, float y, float z) => at + g.b * new Vector3(x, y, z);
+                foreach (var v in new[] { ("back", B(0.42f, 0.02f, -0.10f), B(0.02f, 0.06f, 0.01f)), ("palm", B(-0.38f, 0.0f, 0.12f), B(0.02f, 0.05f, 0.01f)), ("top", B(0.10f, 0.12f, -0.42f), B(0.02f, 0.08f, 0.01f)), ("arm", B(0.50f, 0.20f, 0.12f), B(0.04f, 0.17f, 0.01f)) }) { Look(v.Item2, v.Item3, 42f); Frame.Dump(Path.Combine(dir, "hand_" + v.Item1 + ".json"), Cam); }
+            }
             if (which.Contains("stand"))
             {
                 Reset(roof); Go(1f, null); Console.WriteLine($"pos {sw.pos} grounded {sw.grounded} floor {city.world.FloorBelow(sw.pos + G.Up)}"); foreach (City.Part q in city.parts) if (q.lo.x < sw.pos.x && q.hi.x > sw.pos.x && q.lo.z < sw.pos.z && q.hi.z > sw.pos.z) Console.WriteLine($"part {q.lo} {q.hi} {q.style}"); foreach (GameObject g in GameObject.All) if (g.name == "foot_l" || g.name == "shin_l" || g.name == "hips" || g.name == "Rig") Console.WriteLine($"{g.name} {g.transform.position}");

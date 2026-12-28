@@ -16,9 +16,13 @@ namespace Duskline
         static string Word(BinaryReader r) => System.Text.Encoding.UTF8.GetString(r.ReadBytes(r.ReadByte()));
         static Vector3 V3(BinaryReader r) => new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
 
+        /// What the hero wears. Files in Resources/OtherSuit win over the ones in Resources, so another suit is one folder:
+        /// put it there to wear it, delete it to get the game's own suit back.
+        static T Worn<T>(string path) where T : Object { T t = Resources.Load<T>("OtherSuit/" + path); return t != null ? t : Resources.Load<T>(path); }
+
         public Pack(string path)
         {
-            TextAsset file = Resources.Load<TextAsset>("Models/" + path);
+            TextAsset file = Worn<TextAsset>("Models/" + path);
             if (file == null) { Debug.LogError("Duskline: model " + path + " is missing from Resources/Models"); return; }
             using (var r = new BinaryReader(new MemoryStream(file.bytes)))
             {
@@ -92,9 +96,9 @@ namespace Duskline
         public static Material Suit(string set)
         {
             Material m = Looks.Make("Suit");
-            m.SetTexture("_AlbedoTex", Resources.Load<Texture2D>("Textures/" + set + "_albedo"));
-            m.SetTexture("_OrmTex", Resources.Load<Texture2D>("Textures/" + set + "_orm"));
-            m.SetTexture("_NormalTex", Resources.Load<Texture2D>("Textures/" + set + "_normal"));
+            m.SetTexture("_AlbedoTex", Worn<Texture2D>("Textures/" + set + "_albedo"));
+            m.SetTexture("_OrmTex", Worn<Texture2D>("Textures/" + set + "_orm"));
+            m.SetTexture("_NormalTex", Worn<Texture2D>("Textures/" + set + "_normal"));
             m.SetVector("_Left", Looks.Left); m.SetVector("_Right", Looks.Right);
             return m;
         }
