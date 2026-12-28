@@ -38,6 +38,18 @@ namespace Duskline
             }
         }
 
+        /// How much of the texture one metre of this mesh takes: the shader lays the knit at its true size with it.
+        static float Density(Vector3[] v, Vector2[] uv, int[] idx)
+        {
+            double cloth = 0, paint = 0;
+            for (int k = 0; k < idx.Length; k += 3)
+            {
+                int a = idx[k], b = idx[k + 1], c = idx[k + 2]; Vector2 p = uv[b] - uv[a], q = uv[c] - uv[a];
+                cloth += Vector3.Cross(v[b] - v[a], v[c] - v[a]).magnitude; paint += Mathf.Abs(p.x * q.y - p.y * q.x);
+            }
+            return cloth > 0 ? Mathf.Sqrt((float)(paint / cloth)) : 1f;
+        }
+
         void Read(BinaryReader r)
         {
             string name = Word(r); int nv = r.ReadInt32(), ni = r.ReadInt32(); bool skin = r.ReadInt32() != 0;
@@ -46,7 +58,8 @@ namespace Duskline
             var n = new Vector3[nv]; for (int k = 0; k < nv; k++) n[k] = U.Pos(V3(r));
             var t = new Vector4[nv]; for (int k = 0; k < nv; k++) { Vector3 q = U.Pos(V3(r)); t[k] = new Vector4(q.x, q.y, q.z, r.ReadSingle()); }
             var uv = new Vector2[nv]; for (int k = 0; k < nv; k++) uv[k] = new Vector2(r.ReadSingle(), r.ReadSingle());
-            var c = new Color[nv]; for (int k = 0; k < nv; k++) c[k] = new Color(r.ReadSingle(), 0, 0, 1);
+            float dense = Density(v, uv, idx) / 8f;
+            var c = new Color[nv]; for (int k = 0; k < nv; k++) c[k] = new Color(r.ReadSingle(), dense, 0, 1);
             var m = new Mesh { name = name, indexFormat = nv > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
             m.SetVertices(v); m.SetNormals(n); m.SetTangents(t); m.SetUVs(0, uv); m.SetColors(c); m.SetTriangles(idx, 0);
             if (skin)

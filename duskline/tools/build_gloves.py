@@ -59,7 +59,7 @@ def shade(job):
         wsum = 0
         for s, w in ((.0007, 1.), (.0016, .8), (.0034, .6), (.0070, .5), (.0130, .4)): ao += w * np.clip(total(p + n * s, g) / s, 0, 1); wsum += w
         ao /= wsum
-    return np.clip(col, 0, 1), np.stack([np.clip(ao, .08, 1) * cav, m[:, 0], m[:, 1], m[:, 2]], 1), N
+    return np.clip(col, 0, 1), np.stack([np.clip(ao, .08, 1) * cav, m[:, 0], m[:, 1], m[:, 2], m[:, 3] if m.shape[1] > 3 else np.ones(len(p))], 1), N
 
 def main():
     size = int(sys.argv[1]) if len(sys.argv) > 1 else 2048
@@ -106,7 +106,7 @@ def main():
 
     def bake(group, name):
         import PIL.Image as I; from scipy.ndimage import distance_transform_edt
-        img = np.zeros((size, size, 3), np.float32); orm = np.zeros((size, size, 4), np.float32); nor = np.zeros((size, size, 3), np.float32); hit = np.zeros((size, size), bool); nor[..., 2] = 1
+        img = np.zeros((size, size, 3), np.float32); orm = np.zeros((size, size, 5), np.float32); nor = np.zeros((size, size, 3), np.float32); hit = np.zeros((size, size), bool); nor[..., 2] = 1
         for o in group:
             m = o.data; m.calc_tangents(); L = len(m.loops); get = lambda c, a, k: (lambda b: (c.foreach_get(a, b), b.reshape(-1, 3, k))[1])(np.empty(L * k, np.float32))
             uv = get(m.uv_layers.active.data, 'uv', 2); N = get(m.loops, 'normal', 3); Tn = get(m.loops, 'tangent', 3); sg = get(m.loops, 'bitangent_sign', 1); vi = np.empty(L, np.int32); m.loops.foreach_get('vertex_index', vi); P = verts(o)[vi].reshape(-1, 3, 3)
@@ -125,7 +125,7 @@ def main():
             if o.name in ('body', 'arm'): log('baked', o.name, len(P))
         ix = distance_transform_edt(~hit, return_distances=False, return_indices=True); img, orm, nor = [q[ix[0], ix[1]][::-1] for q in (img, orm, nor)]
         srgb = np.where(img < .0031308, img * 12.92, 1.055 * np.maximum(img, 1e-6) ** (1 / 2.4) - .055); q8 = lambda a: (np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)
-        I.fromarray(q8(np.concatenate([srgb, orm[..., 3:]], 2))).save(OUT + name + '_albedo.png'); I.fromarray(q8(orm[..., :3])).save(OUT + name + '_orm.png'); I.fromarray(q8(nor * .5 + .5)).save(OUT + name + '_normal.png'); log('textures', name, f'{hit.mean():.0%} used')
+        I.fromarray(q8(np.concatenate([srgb, orm[..., 3:4]], 2))).save(OUT + name + '_albedo.png'); I.fromarray(q8(orm[..., [0, 1, 2, 4]] if orm[..., 4].min() < 1 else orm[..., :3])).save(OUT + name + '_orm.png'); I.fromarray(q8(nor * .5 + .5)).save(OUT + name + '_normal.png'); log('textures', name, f'{hit.mean():.0%} used')
 
     if size: bake(objs, 'glove'); bake([arm, rot], 'arm')
 

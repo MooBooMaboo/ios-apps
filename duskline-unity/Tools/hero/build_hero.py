@@ -38,10 +38,10 @@ def shade(job):
     part, p = job; f = lambda q: F.base(q) - P_.bulk(q, part)
     for _ in range(2): n = F.normal(p, .0008, f); p = p - n * np.clip(f(p), -.003, .003)[:, None]
     n = F.normal(p, .0008, f); s = F.normal(p, .004); t, b = F.tangents(n); e = 1.6e-4; h, col, m = P_.paint(p, s, part); up = lambda q: P_.paint(q, s, part)[0]
-    W = unit(n - t * ((up(p + t * e) - up(p - t * e)) / (2 * e))[:, None] - b * ((up(p + b * e) - up(p - b * e)) / (2 * e))[:, None]); ao = np.zeros(len(p)); ws = 0
-    for r, w in ((.004, .5), (.010, 1.), (.024, 1.), (.050, .8), (.085, .5)): ao += w * np.clip(F.base(p + s * r) / r, 0, 1); ws += w
-    ao = (ao / ws) ** .9; k = .006; curv = sum(F.base(p + a) + F.base(p - a) for a in np.eye(3, dtype=np.float32) * k) / k; col = col * np.clip(1 + .55 * curv, .62, 1.16)[:, None]      # deeper in the hollows, brighter where it stretches
-    return np.clip(col, 0, 1), np.stack([np.clip(ao, .12, 1), m[:, 0], m[:, 1], m[:, 2]], 1), W
+    W = unit(n - t * ((up(p + t * e) - up(p - t * e)) / (2 * e))[:, None] - b * ((up(p + b * e) - up(p - b * e)) / (2 * e))[:, None]); ao = np.zeros(len(p)); ws = 0; lift = F.base(p)      # how far bulk() has moved the skin here
+    for r, w in ((.004, .5), (.010, 1.), (.024, 1.), (.050, .8), (.085, .5)): ao += w * np.clip((F.base(p + s * r) - lift) / r, 0, 1); ws += w
+    ao = (ao / ws) ** .9; k = .006; curv = sum(F.base(p + a) + F.base(p - a) - 2 * lift for a in np.eye(3, dtype=np.float32) * k) / k; col = col * np.clip(1 + .55 * curv, .62, 1.16)[:, None]      # deeper in the hollows, brighter where it stretches
+    return np.clip(col, 0, 1), np.stack([np.clip(ao, .12, 1), m[:, 0], m[:, 1], m[:, 2], m[:, 3] if m.shape[1] > 3 else np.ones(len(p))], 1), W      # the last one picks the cloth, see build_weave.py
 
 BONES = ['hips', 'spine', 'chest', 'neck', 'head', 'arm_h', 'arm', 'thigh_h', 'thigh', 'shin_h', 'shin', 'foot_h', 'foot', 'toe']; MIDDLE = 5
 AT = dict(hips=F.PELVIS, spine=F.SPINE, chest=F.CHEST, neck=F.NECK, head=F.SKULL, arm_h=F.SHOULDER, arm=F.SHOULDER, thigh_h=F.HIP, thigh=F.HIP, shin_h=F.KNEE, shin=F.KNEE, foot_h=F.ANKLE, foot=F.ANKLE, toe=F.BALL)
@@ -97,7 +97,7 @@ def main():
 
     if SIZE:
         import PIL.Image as I; from scipy.ndimage import distance_transform_edt
-        img = np.zeros((SIZE, SIZE, 3), np.float32); orm = np.zeros((SIZE, SIZE, 4), np.float32); nor = np.zeros((SIZE, SIZE, 3), np.float32); hit = np.zeros((SIZE, SIZE), bool); nor[..., 2] = 1
+        img = np.zeros((SIZE, SIZE, 3), np.float32); orm = np.zeros((SIZE, SIZE, 5), np.float32); nor = np.zeros((SIZE, SIZE, 3), np.float32); hit = np.zeros((SIZE, SIZE), bool); nor[..., 2] = 1
         for o in objs:
             m = o.data; m.calc_tangents(); L = len(m.loops); get = lambda c, a, k: (lambda b: (c.foreach_get(a, b), b.reshape(-1, 3, k))[1])(np.empty(L * k, np.float32)); uv = get(m.uv_layers.active.data, 'uv', 2); N = get(m.loops, 'normal', 3); Tn = get(m.loops, 'tangent', 3); sg = get(m.loops, 'bitangent_sign', 1); vi = np.empty(L, np.int32); m.loops.foreach_get('vertex_index', vi); P = verts(o)[vi].reshape(-1, 3, 3); px = uv * SIZE - .5; acc = []
             for i in range(len(px)):
@@ -110,7 +110,7 @@ def main():
             Y, X, P, N, Tn, sg = [np.concatenate(q) for q in zip(*acc)]; _, uq = np.unique(Y * SIZE + X, return_index=True); Y, X, P, N, Tn, sg = Y[uq], X[uq], P[uq], unit(N[uq]), Tn[uq], sg[uq]; P[:, 0] = np.maximum(P[:, 0], 1e-5); log('texels', o.name, len(P))
             col, om, W = [np.concatenate(q) for q in zip(*pool.map(shade, [(o.name, q) for q in split(P, 30000)]))]; Tn = unit(Tn - N * (Tn * N).sum(1, keepdims=True)); Bn = np.cross(N, Tn) * sg[:, None]; img[Y, X] = col; orm[Y, X] = om; nor[Y, X] = unit(np.stack([(W * Tn).sum(1), (W * Bn).sum(1), np.maximum((W * N).sum(1), .05)], 1)); hit[Y, X] = True; log('baked', o.name)
         ix = distance_transform_edt(~hit, return_distances=False, return_indices=True); img, orm, nor = [q[ix[0], ix[1]][::-1] for q in (img, orm, nor)]; srgb = np.where(img < .0031308, img * 12.92, 1.055 * np.maximum(img, 1e-6) ** (1 / 2.4) - .055); q8 = lambda a: (np.clip(a, 0, 1) * 255 + .5).astype(np.uint8)
-        I.fromarray(q8(np.concatenate([srgb, orm[..., 3:]], 2))).save(OUT + 'body_albedo.png'); I.fromarray(q8(orm[..., :3])).save(OUT + 'body_orm.png'); I.fromarray(q8(nor * .5 + .5)).save(OUT + 'body_normal.png'); log('textures', f'{hit.mean():.0%} used')
+        I.fromarray(q8(np.concatenate([srgb, orm[..., 3:4]], 2))).save(OUT + 'body_albedo.png'); I.fromarray(q8(orm[..., [0, 1, 2, 4]])).save(OUT + 'body_orm.png'); I.fromarray(q8(nor * .5 + .5)).save(OUT + 'body_normal.png'); log('textures', f'{hit.mean():.0%} used')
 
     names = [(b, 0) for b in BONES[:MIDDLE]] + [(b, s) for s in (1, -1) for b in BONES[MIDDLE:]]; label = lambda b, s: b if s == 0 else b + ('_r' if s > 0 else '_l'); ad = bpy.data.armatures.new('rig'); rig = bpy.data.objects.new('rig', ad); sc.collection.objects.link(rig); activate(rig, 'EDIT')
     for b, s in names: e = ad.edit_bones.new(label(b, s)); q = AT[b]; e.head = Vector((float(q[0]) * (s or 1), float(q[1]), float(q[2]))); e.tail = e.head + Vector((0, .05, 0)); e.roll = 0

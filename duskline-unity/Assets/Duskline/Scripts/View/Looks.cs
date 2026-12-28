@@ -21,9 +21,9 @@ namespace Duskline
         /// The tiling materials every wall, roof and street is covered with. One set for the whole game.
         public static void Surfaces()
         {
-            foreach (string s in new[] { "Look", "Form" })
+            foreach (string s in new[] { "Look", "Form", "Weave" })
             {
-                var t = Resources.Load<Texture2DArray>("Textures/surface_" + (s == "Look" ? "look" : "form_orm"));
+                var t = Resources.Load<Texture2DArray>("Textures/" + (s == "Look" ? "surface_look" : s == "Form" ? "surface_form_orm" : "weave_orm"));
                 if (t == null) Debug.LogError("Duskline: the surface textures were not imported as texture arrays. Run Duskline > Set up again.");
                 else Shader.SetGlobalTexture("_Surface" + s, t);
             }
