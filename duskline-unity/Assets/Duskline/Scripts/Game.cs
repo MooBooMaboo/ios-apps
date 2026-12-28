@@ -49,7 +49,7 @@ namespace Duskline
         int _vignette = 1, _flips; bool _smooth, _assist = true, _mapOn = true; string _day = "dusk";
 
         readonly Camera _cam; readonly Transform _root, _eye;
-        readonly LineView[] _lines = new LineView[2]; readonly Fx _fx; readonly Traffic _traffic; readonly HomeView _home;
+        readonly LineView[] _lines = new LineView[2]; readonly Fx _fx; readonly Traffic _traffic; readonly Fittings _fittings; readonly HomeView _home;
         readonly List<(float, Action)> _later = new List<(float, Action)>();
         Bot _bot; string _note = ""; float _noteT;
         int _hint, _start, _frame, _lastHand = -1; bool _hinted;
@@ -65,10 +65,10 @@ namespace Duskline
             Shader.SetGlobalFloat("_Rooms", 1f); Shader.SetGlobalFloat("_Sunlit", 1f); Shader.SetGlobalFloat("_Street", 0f); Shader.SetGlobalFloat("_Indoors", 0f);
             city = new City(); player = new Swinger(city.world);
             light = new Daylight(city); light.SetTime(_day, true);
-            RenderSettings.skybox = Looks.Make("Sky");
+            RenderSettings.skybox = Looks.Sky();
             CityMesh.Build(city, root);
             _home = new HomeView(city, root);
-            _traffic = new Traffic(city.world.movers, root);
+            _traffic = new Traffic(city.world.movers, root); _fittings = new Fittings(city);
             who = new Actor(root); who.steady = _flips == 1;
             _eye.SetParent(who.frame, false);
             for (int i = 0; i < 2; i++) _lines[i] = new LineView(i, root);
@@ -467,8 +467,9 @@ namespace Duskline
             Shader.SetGlobalFloat("_Street", Mathf.Exp(-Mathf.Max(eye.y - 2f, 0f) * 0.10f));
             Shader.SetGlobalVector("_Clock", new Vector4(time % 2000f, 0, 0, 0));
             light.Update(dt);
-            _home.Update(eye); CityMesh.Thin(eye);
-            _traffic.Draw(eye, who.WorldDir(outside ? Basis.Euler(_lookPitch, _lookYaw, 0).z * -1f : head.b.z * -1f));
+            bool moved = Sight.Look(eye); _home.Update(eye);
+            Vector3 ahead = who.WorldDir(outside ? Basis.Euler(_lookPitch, _lookYaw, 0).z * -1f : head.b.z * -1f);
+            _traffic.Draw(eye, ahead); _fittings.Draw(eye, ahead, moved);
 
             for (int i = 0; i < 2; i++)
             {

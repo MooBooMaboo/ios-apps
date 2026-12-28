@@ -123,7 +123,7 @@ namespace Duskline
         {
             Lane l = lanes[laneOf[i]];
             float s = (Along(i) - pace[i] * back) * l.dir;
-            return l.axis == 1 ? new Vector3(s, 0, l.off) : new Vector3(l.off, 0, s);
+            return l.axis == 1 ? new Vector3(s, -City.KERB, l.off) : new Vector3(l.off, -City.KERB, s);
         }
 
         Vector3 CarVel(int i)

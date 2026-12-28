@@ -6,14 +6,18 @@ namespace Duskline
     /// Draws the cars and trains where Movers says they are.
     public class Traffic
     {
-        const float NEAR = 130f, FAR = 620f;
+        const int LEVELS = 4; const float FAR = 620f;
+        static readonly float[] Reach = { 17f, 55f, 190f, FAR };          // metres each level is good for; the last is a pair of boxes
         readonly Movers m;
-        readonly Mesh[] _near = new Mesh[5], _far = new Mesh[5];
-        readonly Material _paint;
-        readonly List<Matrix4x4>[] _nearAt = new List<Matrix4x4>[5], _farAt = new List<Matrix4x4>[5];
-        readonly List<Vector4>[] _nearTint = new List<Vector4>[5], _farTint = new List<Vector4>[5];
+        readonly Mesh[] _mesh = new Mesh[5 * LEVELS], _under = new Mesh[5];
+        readonly Material _paint, _shade;
+        readonly List<Matrix4x4>[] _at = new List<Matrix4x4>[5 * LEVELS], _shadeAt = new List<Matrix4x4>[5];
+        readonly List<Vector4>[] _tint = new List<Vector4>[5 * LEVELS];
         readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
         readonly Transform[] _cars = new Transform[Movers.Rail.CARS * 2];
+        readonly Renderer[] _whole = new Renderer[Movers.Rail.CARS * 2], _shut = new Renderer[Movers.Rail.CARS * 2], _pane = new Renderer[Movers.Rail.CARS * 2];
+        readonly Renderer[] _leaf = new Renderer[Movers.Rail.CARS * 2 * 8];
+        readonly int[] _shown = new int[Movers.Rail.CARS * 2];                      // 0 near, 1 far, 2 out of sight
         readonly Transform[] _doors = new Transform[Movers.Rail.CARS * 2 * 8];
         static readonly int Tint = Shader.PropertyToID("_Tint");
         static readonly Quaternion[] Turns = { U.Rot(Basis.Identity), U.Rot(new Basis(G.Up, Mathf.PI)), U.Rot(new Basis(G.Up, -Mathf.PI / 2f)), U.Rot(new Basis(G.Up, Mathf.PI / 2f)) };
@@ -25,20 +29,21 @@ namespace Duskline
         public Traffic(Movers movers, Transform root)
         {
             m = movers;
-            _paint = Looks.Make("Car"); _paint.enableInstancing = true;
+            _paint = Looks.Make("Car"); _paint.enableInstancing = true; _shade = Looks.Make("Under"); _shade.enableInstancing = true;
+            Mesh[,] cars = Wheels.Cars();
             for (int k = 0; k < 5; k++)
             {
-                _near[k] = Wheels.Car((Movers.Kind)k); _far[k] = Wheels.CarFar((Movers.Kind)k);
-                _nearAt[k] = new List<Matrix4x4>(64); _farAt[k] = new List<Matrix4x4>(256); _nearTint[k] = new List<Vector4>(64); _farTint[k] = new List<Vector4>(256);
+                _under[k] = Wheels.Under((Movers.Kind)k); _shadeAt[k] = new List<Matrix4x4>(128);
+                for (int q = 0; q < LEVELS; q++) { int at = k * LEVELS + q; _mesh[at] = q < 3 && cars[k, q] != null ? cars[k, q] : Wheels.CarFar((Movers.Kind)k); _at[at] = new List<Matrix4x4>(64); _tint[at] = new List<Vector4>(256); }
             }
             Material train = Looks.Make("Car"); train.SetFloat("_Inside", 1f); train.SetVector("_Tint", new Vector4(1, 1, 1, 1));
             Material pane = Looks.Make("Pane");
-            Mesh body = Wheels.TrainCar(), glass = Wheels.TrainGlass(), leaf = Wheels.TrainDoor();
+            Mesh body = Wheels.TrainCar(), shut = Wheels.TrainCar(true), glass = Wheels.TrainGlass(), leaf = Wheels.TrainDoor();
             for (int k = 0; k < _cars.Length; k++)
             {
-                _cars[k] = Looks.Put("Train " + (k / Movers.Rail.CARS + 1) + " car " + (k % Movers.Rail.CARS + 1), root, body, train).transform;
-                Looks.Put("Glass", _cars[k], glass, pane);
-                for (int d = 0; d < 8; d++) _doors[k * 8 + d] = Looks.Put("Door " + d, _cars[k], leaf, train).transform;
+                _cars[k] = Looks.Put("Train " + (k / Movers.Rail.CARS + 1) + " car " + (k % Movers.Rail.CARS + 1), root, body, train).transform; _whole[k] = _cars[k].GetComponent<MeshRenderer>();
+                _pane[k] = Looks.Put("Glass", _cars[k], glass, pane).GetComponent<MeshRenderer>(); _shut[k] = Looks.Put("Far", _cars[k], shut, train).GetComponent<MeshRenderer>(); _shut[k].enabled = false;
+                for (int d = 0; d < 8; d++) { _doors[k * 8 + d] = Looks.Put("Door " + d, _cars[k], leaf, train).transform; _leaf[k * 8 + d] = _doors[k * 8 + d].GetComponent<MeshRenderer>(); }
             }
         }
 
@@ -52,23 +57,35 @@ namespace Duskline
         /// eye and look in game space.
         public void Draw(Vector3 eye, Vector3 look)
         {
-            for (int k = 0; k < 5; k++) { _nearAt[k].Clear(); _farAt[k].Clear(); _nearTint[k].Clear(); _farTint[k].Clear(); }
+            for (int k = 0; k < _at.Length; k++) { _at[k].Clear(); _tint[k].Clear(); }
+            for (int k = 0; k < 5; k++) _shadeAt[k].Clear();
             for (int i = 0; i < m.kind.Count; i++)
             {
                 Vector3 at = m.Origin(i), d = at - eye;
                 float dist = G.Len(d);
                 if (dist > FAR || (dist > 16f && G.Dot(d, look) < dist * 0.25f)) continue;       // behind you
+                if (dist > 12f && !Sight.Sees(at, 6.5f, 3.6f)) continue;                            // behind a building
                 Movers.Lane l = m.lanes[m.laneOf[i]];
                 int k = (int)m.kind[i], turn = l.axis == 0 ? (l.dir < 0f ? 0 : 1) : (l.dir > 0f ? 2 : 3);
                 Matrix4x4 pose = Matrix4x4.TRS(U.Pos(at), Turns[turn], Vector3.one);
                 Vector4 tint = PaintOf(m.kind[i], m.tint[i]);
-                if (dist < NEAR) { _nearAt[k].Add(pose); _nearTint[k].Add(tint); } else { _farAt[k].Add(pose); _farTint[k].Add(tint); }
+                int level = 0; while (level < LEVELS - 1 && dist > Reach[level] * Sight.Detail) level++;
+                _at[k * LEVELS + level].Add(pose); _tint[k * LEVELS + level].Add(tint); if (level < 3) _shadeAt[k].Add(pose);
             }
-            for (int k = 0; k < 5; k++) { Send(_near[k], _nearAt[k], _nearTint[k]); Send(_far[k], _farAt[k], _farTint[k]); }
+            for (int k = 0; k < _at.Length; k++) Send(_paint, _mesh[k], _at[k], _tint[k]);
+            for (int k = 0; k < 5; k++) Send(_shade, _under[k], _shadeAt[k], null);
 
             for (int k = 0; k < _cars.Length; k++)
             {
-                _cars[k].localPosition = U.Pos(m.rail.Origin(k, 0f));
+                Vector3 mid = m.rail.Origin(k, 0f); float dist = G.Dist(mid, eye); int show = !Sight.Sees(mid - new Vector3(10f, 1f, 10f), mid + new Vector3(10f, 5f, 10f)) ? 2 : dist > (_shown[k] == 1 ? 85f : 92f) * Sight.Detail ? 1 : 0;
+                if (show != _shown[k])
+                {
+                    _shown[k] = show; _whole[k].enabled = _pane[k].enabled = show == 0; _shut[k].enabled = show == 1;
+                    for (int d = 0; d < 8; d++) _leaf[k * 8 + d].enabled = show == 0;
+                }
+                if (show == 2) continue;
+                _cars[k].localPosition = U.Pos(mid);
+                if (show == 1) continue;
                 float open = m.rail.doors[k / Movers.Rail.CARS] * (Movers.Rail.DOOR_W - 0.06f);
                 for (int d = 0; d < 8; d++)
                 {
@@ -79,14 +96,17 @@ namespace Duskline
             }
         }
 
-        void Send(Mesh mesh, List<Matrix4x4> at, List<Vector4> tint)
+        void Send(Material mat, Mesh mesh, List<Matrix4x4> at, List<Vector4> tint)
         {
             if (at.Count == 0) return;
             _block.Clear();
-            tint.Capacity = Mathf.Max(tint.Capacity, 256);
-            while (tint.Count < 256) tint.Add(Vector4.zero);              // an array keeps the size it was first given
-            _block.SetVectorArray(Tint, tint);
-            var rp = new RenderParams(_paint) { matProps = _block, worldBounds = new Bounds(Vector3.zero, Vector3.one * 3000f), shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false };
+            if (tint != null)
+            {
+                tint.Capacity = Mathf.Max(tint.Capacity, 256);
+                while (tint.Count < 256) tint.Add(Vector4.zero);          // an array keeps the size it was first given
+                _block.SetVectorArray(Tint, tint);
+            }
+            var rp = new RenderParams(mat) { matProps = tint != null ? _block : null, worldBounds = new Bounds(Vector3.zero, Vector3.one * 3000f), shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, receiveShadows = false };
             Graphics.RenderMeshInstanced(rp, mesh, 0, at, Mathf.Min(at.Count, 256));
         }
     }

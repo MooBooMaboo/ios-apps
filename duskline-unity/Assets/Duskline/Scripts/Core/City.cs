@@ -8,11 +8,11 @@ namespace Duskline
 
     /// The island: deterministic city layout. Data only: solids go into SolidWorld, looks go into lists
     /// that CityMesh turns into geometry.
-    public class City
+    public partial class City
     {
         public const float PITCH_X = 88f, PITCH_Z = 104f, BLOCK_X = 62f, BLOCK_Z = 86f;
         public const int COLS = 10, ROWS = 10;
-        public const float HALF_X = COLS * PITCH_X / 2f + 16f, HALF_Z = ROWS * PITCH_Z / 2f + 16f, SEA = -5f;
+        public const float HALF_X = COLS * PITCH_X / 2f + 16f, HALF_Z = ROWS * PITCH_Z / 2f + 16f, SEA = -5f, KERB = 0.13f;
 
         static Vector3 V(float x, float y, float z) => new Vector3(x, y, z);
         static readonly Vector3[][] Tints = {
@@ -26,6 +26,7 @@ namespace Duskline
         static readonly Vector3 Amber = V(0.86f, 0.56f, 0.20f);
 
         public struct Part { public Vector3 lo, hi, tint; public Style style; public float sun, seed, rim; }     // rim: an open top with an edge this wide
+        public struct Truss { public Vector3 lo, hi; public int axis; }                                             // latticework: a crane's mast and jib
         public struct Tree { public Vector3 at; public float size, turn; }
         public struct Lamp { public float x, z, side; }
         public struct Mast { public Vector3 at; public float height; }
@@ -50,12 +51,14 @@ namespace Duskline
 
         public readonly SolidWorld world = new SolidWorld();
         public readonly List<Part> parts = new List<Part>();
+        public readonly List<Truss> trusses = new List<Truss>();
         public readonly List<Tree> trees = new List<Tree>();
         public readonly List<Vector3> tanks = new List<Vector3>(), beacons = new List<Vector3>();
         public readonly List<Lamp> lamps = new List<Lamp>();
         public readonly List<Mast> masts = new List<Mast>();
         public readonly List<Start> starts = new List<Start>();          // the apartment first, then where each route begins
         public readonly List<float> stations = new List<float>();
+        public readonly List<Box> pavements = new List<Box>();
         public readonly List<Box> glass = new List<Box>(), rails = new List<Box>();      // apartment panes, balcony ironwork
         Rng _r;
         bool _mute;                                                       // roll the dice, build nothing
@@ -64,12 +67,20 @@ namespace Duskline
         {
             _r = new Rng(seed);
             // Ground slab: a real box, so everything above it uses one collision path.
-            world.Add(V(-HALF_X, SEA - 20f, -HALF_Z), V(HALF_X, 0, HALF_Z));
+            world.Add(V(-HALF_X, SEA - 20f, -HALF_Z), V(HALF_X, -KERB, HALF_Z));
+            // Pavements stand a kerb's height above the road.
+            for (int i = -COLS / 2 - 1; i <= COLS / 2; i++)
+                for (int j = -ROWS / 2 - 1; j <= ROWS / 2; j++)
+                {
+                    Vector3 a = V(Mathf.Max(i * PITCH_X + 8f, -HALF_X), -1f, Mathf.Max(j * PITCH_Z + 5.5f, -HALF_Z)), b = V(Mathf.Min((i + 1) * PITCH_X - 8f, HALF_X), 0f, Mathf.Min((j + 1) * PITCH_Z - 5.5f, HALF_Z));
+                    world.Add(a, b); pavements.Add(new Box(a, b));
+                }
             Blocks();
             StreetFurniture();
             Landmarks();
             ElevatedLine();
             Home();
+            Dress();
             world.movers = new Movers(new Rng(3));
         }
 
@@ -229,13 +240,16 @@ namespace Duskline
             foreach (Vector2Int c in Cranes)
             {
                 float x = c.x * PITCH_X + 13f, cz = c.y * PITCH_Z + 9f, h = (float)(88.0 + _r.Next() * 40.0);
-                Solid(V(x - 1, 0, cz - 1), V(x + 1, h, cz + 1), Style.Steel, Amber, 40.0);
-                Solid(V(x - 58, h, cz - 0.9f), V(x + 20, h + 1.8f, cz + 0.9f), Style.Steel, Amber, 40.0);
+                Lattice(V(x - 1, 0, cz - 1), V(x + 1, h, cz + 1), 1);
+                Lattice(V(x - 58, h, cz - 0.9f), V(x + 20, h + 1.8f, cz + 0.9f), 0);
                 Solid(V(x + 14, h - 4, cz - 1.6f), V(x + 19, h, cz + 1.6f), Style.Plain, V(0.4f, 0.38f, 0.42f), 40.0);
-                Solid(V(x - 1.6f, h + 1.8f, cz - 1.2f), V(x + 1.6f, h + 8, cz + 1.2f), Style.Steel, Amber, 40.0);
+                Lattice(V(x - 1.6f, h + 1.8f, cz - 1.2f), V(x + 1.6f, h + 8, cz + 1.2f), 1);
                 beacons.Add(V(x, h + 8.6f, cz)); beacons.Add(V(x - 57.5f, h + 2.4f, cz));
             }
         }
+
+        /// Solid to lines and bodies, open to the eye. Rolls the dice once, as a part would.
+        void Lattice(Vector3 a, Vector3 b, int axis) { Bx(a, b); _r.Next(); trusses.Add(new Truss { lo = a, hi = b, axis = axis }); }
 
         /// The elevated line, with a station at every stop.
         void ElevatedLine()

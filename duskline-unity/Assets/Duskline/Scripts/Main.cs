@@ -18,7 +18,7 @@ namespace Duskline
         Game _game; Camera _cam;
         InputDevice _head; readonly InputDevice[] _hand = new InputDevice[2];
         readonly List<XRDisplaySubsystem> _eyes = new List<XRDisplaySubsystem>();
-        bool _greeted, _floor, _held; float _seen, _owed, _rate; int _slow, _count; bool _plainRooms;
+        bool _greeted, _floor, _held; float _seen, _owed, _rate; float _spent; int _slow, _count, _step; bool _told;
 
         static readonly InputFeatureUsage<Vector3> AimPos = new InputFeatureUsage<Vector3>("PointerPosition");
         static readonly InputFeatureUsage<Quaternion> AimRot = new InputFeatureUsage<Quaternion>("PointerRotation");
@@ -36,6 +36,8 @@ namespace Duskline
             _cam.allowHDR = false; _cam.allowMSAA = true; _cam.useOcclusionCulling = false; _cam.clearFlags = CameraClearFlags.Skybox;
             FindHeadset();
             _game = new Game(transform, _cam, _in) { buzz = Buzz, quit = Quit };
+            Quality(FirstStep());
+            Resources.UnloadUnusedAssets(); System.GC.Collect();         // what it took to build the city is not needed any more
         }
 
         void OnEnable() { Application.onBeforeRender += Late; }
@@ -78,10 +80,9 @@ namespace Duskline
                 var all = new List<XRInputSubsystem>(); SubsystemManager.GetSubsystems(all);
                 foreach (XRInputSubsystem s in all) _floor |= s.running && s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
 #if UNITY_6000_0_OR_NEWER
-                // Draw the edges of the view a little coarser, where the lens blurs them anyway. Headsets that cannot simply don't.
                 SubsystemManager.GetSubsystems(_eyes);
-                foreach (XRDisplaySubsystem d in _eyes) if (d.running) d.foveatedRenderingLevel = 0.6f;
 #endif
+                if (_floor) Quality(_step);                               // now that there is a display to tell
             }
             if (Head(out Vector3 p, out Quaternion q))
             {
@@ -118,6 +119,29 @@ namespace Duskline
 
         void Buzz(int hand, float level, float ms) { if (_hand[hand].isValid) _hand[hand].SendHapticImpulse(0, level, ms / 1000f); }
 
+        // What each step looks like: the city behind the windows and in the mirrors, how far fine shapes reach, picture size, how much softer the edges of the view are.
+        // The first two are hard to tell apart. The later ones are only for a headset that cannot keep up.
+        static readonly (float rooms, float detail, float scale, float edges)[] Steps = { (1f, 1f, 1f, 0.6f), (0.5f, 0.85f, 1f, 0.8f), (0.5f, 0.75f, 0.9f, 1f), (0.5f, 0.65f, 0.8f, 1f), (0f, 0.6f, 0.75f, 1f) };
+
+        void Quality(int step)
+        {
+            _step = step; var q = Steps[step];
+            Shader.SetGlobalFloat("_Rooms", q.rooms); Sight.Detail = q.detail; Sight.Again();
+#if UNITY_6000_0_OR_NEWER
+            foreach (XRDisplaySubsystem d in _eyes) if (d.running) d.foveatedRenderingLevel = q.edges;
+#endif
+            // In the editor this would change the asset on disk.
+            if (!Application.isEditor && UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urp && urp.renderScale != q.scale) urp.renderScale = q.scale;
+        }
+
+        /// Quest 3 and 3S have an Adreno 740, Quest 2 and Pro an Adreno 650.
+        static int FirstStep()
+        {
+            string chip = SystemInfo.graphicsDeviceName; int at = chip.IndexOf("Adreno", System.StringComparison.Ordinal), n = 0;
+            if (at >= 0) foreach (char c in chip.Substring(at)) if (char.IsDigit(c)) n = n * 10 + (c - '0');
+            return n == 0 || n >= 700 ? 0 : n >= 600 ? 1 : 2;
+        }
+
         /// The display shows frames at an exact beat; the measured time wobbles around it. Stepping by whole beats
         /// keeps the city from shivering at speed.
         float Even(float dt)
@@ -127,10 +151,13 @@ namespace Duskline
             float beat = 1f / _rate; _owed = Mathf.Clamp(_owed + dt, 0f, 0.1f);
             int n = Mathf.Clamp(Mathf.RoundToInt(_owed / beat), 1, 4); _owed -= n * beat;
             if (dt > beat * 1.5f) _slow++;
-            if (++_count >= 700)                                         // cannot hold it? Drop the rooms behind the windows, for good.
+            _spent += dt;
+            if (++_count >= 360)
             {
-                if (_slow > 70 && Time.timeSinceLevelLoad > 12f && !_plainRooms) { _plainRooms = true; Shader.SetGlobalFloat("_Rooms", 0f); }
-                _count = 0; _slow = 0;
+                bool late = _slow > 30, settled = Time.timeSinceLevelLoad > 12f;
+                if (!_told && settled || late) { _told = settled; Debug.Log($"Duskline: {_count / _spent:0} frames a second of {_rate:0}, {_slow} of {_count} late, quality step {_step}"); }
+                if (late && settled && _step < Steps.Length - 1) Quality(_step + 1);
+                _count = 0; _slow = 0; _spent = 0f;
             }
             return n * beat;
         }

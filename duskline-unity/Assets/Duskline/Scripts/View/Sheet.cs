@@ -36,6 +36,14 @@ namespace Duskline
             root = Looks.Put(name, parent, _mesh, mat).transform;
         }
 
+        /// For words out in the city: the letters' texture, and where one stands in it and on its line.
+        public static Texture2D Font { get { if (_font == null) Read(); return _font; } }
+        public static bool Letter(char ch, out Vector4 uv, out Rect box, out float step)
+        {
+            if (_font == null) Read();
+            bool any = Letters.TryGetValue(ch, out Glyph g); uv = g.uv; box = new Rect(g.x, g.y, g.w, g.h); step = g.step; return any;
+        }
+
         static void Read()
         {
             _font = Resources.Load<Texture2D>("UI/letters");

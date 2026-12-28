@@ -18,6 +18,23 @@ namespace Duskline
             return new Material(s) { enableInstancing = true };
         }
 
+        /// The tiling materials every wall, roof and street is covered with. One set for the whole game.
+        public static void Surfaces()
+        {
+            foreach (string s in new[] { "Look", "Form" })
+            {
+                var t = Resources.Load<Texture2DArray>("Textures/surface_" + (s == "Look" ? "look" : "form_orm"));
+                if (t == null) Debug.LogError("Duskline: the surface textures were not imported as texture arrays. Run Duskline > Set up again.");
+                else Shader.SetGlobalTexture("_Surface" + s, t);
+            }
+        }
+
+        public static Material Sky()
+        {
+            Material m = Make("Sky"); m.SetTexture("_CloudMap", Resources.Load<Texture2D>("Textures/cloud_orm"));
+            return m;
+        }
+
         public static GameObject Put(string name, Transform parent, Mesh mesh, Material mat)
         {
             var go = new GameObject(name);

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Duskline;
 using UnityEngine;
 
@@ -30,6 +31,35 @@ namespace DusklineChecks
             if (a[0] == "body") Body_(dir, a);
             if (a[0] == "game") Game_(dir, a);
             if (a[0] == "room") Room_(dir, a);
+            if (a[0] == "sight") Sight_();
+        }
+
+        /// Is anything skipped that could be seen? Lines of sight through the real solids against what Sight says, from hundreds of places.
+        public static int Sight_()
+        {
+            var city = new City(); CityMesh.Build(city, new GameObject("City").transform); var r = new City.Rng(5); float F(float lo, float hi) => lo + (float)r.Next() * (hi - lo);
+            bool Clear(Vector3 from, Vector3 to) { Vector3 d = to - from; float l = G.Len(d); return !city.world.Raycast(from, d * (1f / l), l - 0.02f); }
+            bool Inside(Vector3 v) => city.parts.Exists(q => v.x > q.lo.x - 0.05f && v.x < q.hi.x + 0.05f && v.z > q.lo.z - 0.05f && v.z < q.hi.z + 0.05f && v.y > q.lo.y - 0.05f && v.y < q.hi.y + 0.05f);
+            int places = 0, wrong = 0, hidden = 0, asked = 0, really = 0; double ms = 0; var w = new System.Diagnostics.Stopwatch();
+            for (int e = 0; e < 1500; e++)
+            {
+                Vector3 eye = e % 3 == 0 ? new Vector3(Mathf.Round(F(-4, 4)) * City.PITCH_X + F(-9, 9), F(1.7f, 90), F(-480, 480)) : e % 3 == 1 ? new Vector3(F(-400, 400), F(1.7f, 60), Mathf.Round(F(-4, 4)) * City.PITCH_Z + F(-6, 6)) : new Vector3(F(-420, 420), F(40, 260), F(-500, 500));
+                if (Inside(eye)) continue;
+                places++; Sight.Again(); w.Restart(); Sight.Look(eye); ms += w.Elapsed.TotalMilliseconds;
+                for (int n = 0; n < 500; n++)
+                {
+                    City.Part p = city.parts[(int)(r.Next() * city.parts.Count)]; Vector3 lo, hi;
+                    if (n % 3 == 0) { lo = p.lo - Vector3.one * 0.02f; hi = p.hi + Vector3.one * 0.02f; }                                                          // a whole building
+                    else { Vector3 at = n % 3 == 1 ? new Vector3(F(p.lo.x - 8, p.hi.x + 8), F(0.05f, p.hi.y + 6), F(p.lo.z - 8, p.hi.z + 8)) : new Vector3(F(-430, 430), F(0.05f, 8), F(-520, 520)), s = new Vector3(F(0.2f, 5), F(0.2f, 5), F(0.2f, 5)); lo = at; hi = at + s; }      // something small on or near one, or in the street
+                    asked++; bool sees = Sight.Sees(lo, hi); if (!sees) hidden++;
+                    Vector3 from = eye + G.Norm(new Vector3(F(-1, 1), F(-1, 1), F(-1, 1))) * F(0, 1.5f); if (Inside(from) || !Clear(eye, from)) from = eye;
+                    bool any = false; for (int q = 0; q < 24 && !any; q++) any = Clear(from, new Vector3((q & 1) == 0 ? lo.x : hi.x, (q & 2) == 0 && q < 16 ? lo.y : hi.y, (q & 4) == 0 ? lo.z : hi.z) + (q < 8 ? Vector3.zero : new Vector3(F(0, 1) * ((q & 1) == 0 ? 1 : -1) * (hi.x - lo.x), 0, 0)));
+                    if (!any) really++;
+                    if (any && !sees) { wrong++; if (wrong < 6) Console.WriteLine($"  seen but skipped: from {from} (at {eye}) box {lo} {hi}"); }
+                }
+            }
+            Console.WriteLine($"sight: {asked} boxes, {hidden} skipped of about {really} hidden, {wrong} wrongly; {places} places, {ms / places:0.00} ms a look here, {Sight.Count}");
+            return wrong;
         }
 
         static void City_(string dir, string[] a)
@@ -39,13 +69,23 @@ namespace DusklineChecks
             var w = System.Diagnostics.Stopwatch.StartNew();
             CityMesh.Build(city, root); Console.WriteLine($"city meshes {w.ElapsedMilliseconds} ms"); w.Restart();
             var day = new Daylight(city); Console.WriteLine($"height and sky maps {w.ElapsedMilliseconds} ms"); w.Restart();
+            var fittings = new Fittings(city); Console.WriteLine($"fittings {w.ElapsedMilliseconds} ms: " + string.Join(", ", Enumerable.Range(0, (int)Fit.Count).Select(f => $"{(Fit)f} {city.fittings.Count(q => (int)q.kind == f)} x {Pieces.Make((Fit)f, false).i.Count / 3}/{Pieces.Make((Fit)f, true).i.Count / 3}")) + $"; {city.letterings.Count} signs"); w.Restart();
             var traffic = new Traffic(movers, root); Console.WriteLine($"traffic {w.ElapsedMilliseconds} ms");
-            RenderSettings.skybox = Looks.Make("Sky"); Shader.SetGlobalFloat("_Rooms", 1f);
+            RenderSettings.skybox = Looks.Sky(); Shader.SetGlobalFloat("_Rooms", 1f);
             for (int k = 0; k < 720; k++) movers.Step(1f / 72f, new Vector3(0, 500, 0));
             var views = new Dictionary<string, (Vector3, Vector3)> {
                 ["street"] = (new Vector3(4, 1.7f, 60), new Vector3(0, 6f, -60)), ["canyon"] = (new Vector3(0, 42, 150), new Vector3(0, 40, -100)),
                 ["roof"] = (new Vector3(-60, 130, 200), new Vector3(20, 60, -100)), ["close"] = (new Vector3(-6.5f, 14, 20), new Vector3(-9, 14.5f, -10)),
                 ["cars"] = (new Vector3(9.5f, 1.7f, 70), new Vector3(2, 0.8f, 52)), ["rail"] = (new Vector3(Movers.Rail.X + 14, 22, 60), new Vector3(Movers.Rail.X, 13, 20)) };
+            // Any other spot: name:x/y/z:x/y/z. Beside a car: name:@Cab/right/up/ahead
+            if (a.Length > 3) foreach (string q in a[3].Split(',')) if (q.Contains(":@"))
+                {
+                    string[] f = q.Substring(q.IndexOf('@') + 1).Split('/'); int best = -1; float near = 1e9f;
+                    for (int i = 0; i < movers.kind.Count; i++) { Vector3 o = movers.Origin(i); float d = G.Len(o - new Vector3(0, 0, 40)); if (movers.kind[i].ToString() == f[0] && movers.lanes[movers.laneOf[i]].axis == 0 && d < near) { near = d; best = i; } }
+                    Vector3 at = movers.Origin(best); float s = movers.lanes[movers.laneOf[best]].dir < 0f ? 1f : -1f;
+                    views[q.Split(':')[0]] = (at + new Vector3(s * float.Parse(f[1]), float.Parse(f[2]), -s * float.Parse(f[3])), at + new Vector3(0, f.Length > 4 ? float.Parse(f[4]) : 0.7f, 0));
+                }
+                else if (q.Contains(':')) { string[] f = q.Split(':'); Vector3 P(string w3) { string[] e = w3.Split('/'); return new Vector3(float.Parse(e[0]), float.Parse(e[1]), float.Parse(e[2])); } views[f[0]] = (P(f[1]), P(f[2])); }
             foreach (string t in a.Length > 2 ? a[2].Split(',') : new[] { "dusk" })
             {
                 Vector3 tr = new Vector3(Movers.Rail.X + Movers.Rail.TRACK, Movers.Rail.FLOOR, movers.rail.z[1]); views["train"] = (tr + new Vector3(9f, 3.5f, 14f), tr + new Vector3(0, 1.0f, -4f)); views["trainside"] = (tr + new Vector3(6f, 2.2f, 0.5f), tr + new Vector3(0, 1.8f, 0));
@@ -53,9 +93,9 @@ namespace DusklineChecks
                 Shader.SetGlobalVector("_Clock", new Vector4(12f, 0, 0, 0));
                 foreach (var v in views)
                 {
-                    if (a.Length > 3 && Array.IndexOf(a[3].Split(','), v.Key) < 0) continue;
+                    if (a.Length > 3 && Array.Find(a[3].Split(','), q => q.Split(':')[0] == v.Key) == null) continue;
                     Look(v.Value.Item1, v.Value.Item2);
-                    Graphics.Sent.Clear(); CityMesh.Thin(v.Value.Item1); traffic.Draw(v.Value.Item1, G.Norm(v.Value.Item2 - v.Value.Item1));
+                    Graphics.Sent.Clear(); Sight.Again(); Sight.Look(v.Value.Item1); traffic.Draw(v.Value.Item1, G.Norm(v.Value.Item2 - v.Value.Item1)); fittings.Draw(v.Value.Item1, G.Norm(v.Value.Item2 - v.Value.Item1), true);
                     Frame.Dump(Path.Combine(dir, $"{t}_{v.Key}.json"), Cam);
                 }
             }
@@ -65,7 +105,7 @@ namespace DusklineChecks
         static void Body_(string dir, string[] a)
         {
             var city = new City(); var day = new Daylight(city); day.SetTime(a.Length > 2 ? a[2] : "day", true);
-            RenderSettings.skybox = Looks.Make("Sky"); Shader.SetGlobalFloat("_Rooms", 1f); Shader.SetGlobalFloat("_Sunlit", 1f); Shader.SetGlobalVector("_Clock", new Vector4(12f, 0, 0, 0));
+            RenderSettings.skybox = Looks.Sky(); Shader.SetGlobalFloat("_Rooms", 1f); Shader.SetGlobalFloat("_Sunlit", 1f); Shader.SetGlobalVector("_Clock", new Vector4(12f, 0, 0, 0));
             var root = new GameObject("World").transform; var kit = new MeshKit();
             var who = new Actor(root); who.body.firstPerson = false;
             var sw = new Swinger(city.world); var ctl = new[] { new Ctl(), new Ctl() }; var c = new Controls();

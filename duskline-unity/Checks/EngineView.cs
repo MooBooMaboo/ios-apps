@@ -13,6 +13,8 @@ namespace UnityEngine
     public struct Color32 { public byte r, g, b, a; public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; } }
     public struct Rect { public float x, y, width, height; public Rect(float x, float y, float w, float h) { this.x = x; this.y = y; width = w; height = h; } }
     public struct Bounds { public Vector3 center, size; public Bounds(Vector3 c, Vector3 s) { center = c; size = s; }
+        public Vector3 extents => size * 0.5f; public Vector3 min => center - size * 0.5f; public Vector3 max => center + size * 0.5f;
+        public void Encapsulate(Bounds b) { Vector3 a = min, c = max, e = b.min, f = b.max, lo = new Vector3(Mathf.Min(a.x, e.x), Mathf.Min(a.y, e.y), Mathf.Min(a.z, e.z)), hi = new Vector3(Mathf.Max(c.x, f.x), Mathf.Max(c.y, f.y), Mathf.Max(c.z, f.z)); center = (lo + hi) * 0.5f; size = hi - lo; }
         public float SqrDistance(Vector3 p) { Vector3 d = p - center; float x = Mathf.Max(0f, Mathf.Abs(d.x) - size.x * 0.5f), y = Mathf.Max(0f, Mathf.Abs(d.y) - size.y * 0.5f), z = Mathf.Max(0f, Mathf.Abs(d.z) - size.z * 0.5f); return x * x + y * y + z * z; } }
 
     public struct Matrix4x4
@@ -131,6 +133,7 @@ namespace UnityEngine
         public void GetColors(List<Color> a) { a.Clear(); a.AddRange(c.Select(q => new Color(q.x, q.y, q.z, q.w))); }
         public void SetColors(List<Color> a) { c = a.Select(q => (Vector4)q).ToArray(); version++; }
         public void SetColors(Color[] a) { c = a.Select(q => (Vector4)q).ToArray(); version++; }
+        public void SetColors(Color32[] a) { c = a.Select(q => new Vector4(q.r / 255f, q.g / 255f, q.b / 255f, q.a / 255f)).ToArray(); version++; }
         public void SetUVs(int k, List<Vector2> a) { uvs[k] = a.Select(V2).ToArray(); version++; }
         public void SetUVs(int k, Vector2[] a) { uvs[k] = a.Select(V2).ToArray(); version++; }
         public void SetUVs(int k, List<Vector4> a) { uvs[k] = a.ToArray(); version++; }
@@ -173,6 +176,7 @@ namespace UnityEngine
     {
         public void Clear() => set.Clear();
         public void SetVectorArray(int s, List<Vector4> v) => set[Shader.NameOf(s)] = v.ToArray();
+        public void SetVectorArray(int s, Vector4[] v) => set[Shader.NameOf(s)] = (Vector4[])v.Clone();
     }
     public class Material : Object
     {
@@ -186,7 +190,7 @@ namespace UnityEngine
         public void SetTexture(string s, Texture v) => p.SetTexture(s, v);
     }
 
-    public enum TextureFormat { RGBA32, RHalf, RGHalf, R8, RGB24, Alpha8 }
+    public enum TextureFormat { RGBA32, RHalf, RGHalf, RGBAHalf, R8, RGB24, Alpha8 }
     public enum TextureWrapMode { Repeat, Clamp }
     public enum FilterMode { Point, Bilinear, Trilinear }
     public class Texture : Object { public int width, height, anisoLevel; public TextureWrapMode wrapMode; public FilterMode filterMode; public string file; public byte[] data; public string format = "file"; public int version = 1; public bool linear, mips; }
@@ -200,6 +204,7 @@ namespace UnityEngine
         public void Apply() { version++; }
     }
 
+    public class Texture2DArray : Texture { internal Texture2DArray(string path) { file = path; name = Path.GetFileNameWithoutExtension(path); } }
     public class TextAsset : Object { public byte[] bytes; public string text => Encoding.UTF8.GetString(bytes); }
     public class AudioClip : Object { public float length = 1f; public string file; }
     public class AudioSource : Behaviour
@@ -230,6 +235,7 @@ namespace UnityEngine
             if (typeof(T) == typeof(Shader)) return File.Exists(p + ".shader") ? new Shader { name = Path.GetFileName(path) } : null;
             if (typeof(T) == typeof(TextAsset)) foreach (string e in new[] { ".bytes", ".txt", ".json" }) if (File.Exists(p + e)) return new TextAsset { name = Path.GetFileName(path), bytes = File.ReadAllBytes(p + e) };
             if (typeof(T) == typeof(Texture2D)) foreach (string e in new[] { ".png", ".jpg" }) if (File.Exists(p + e)) return new Texture2D(p + e);
+            if (typeof(T) == typeof(Texture2DArray)) foreach (string e in new[] { ".png", ".jpg" }) if (File.Exists(p + e)) return new Texture2DArray(p + e);
             if (typeof(T) == typeof(AudioClip)) foreach (string e in new[] { ".wav", ".ogg" }) if (File.Exists(p + e)) return new AudioClip { name = Path.GetFileName(path), file = p + e };
             return null;
         }
@@ -239,6 +245,7 @@ namespace UnityEngine
     public static class Graphics
     {
         public static readonly List<(Mesh, Material, MaterialPropertyBlock, Matrix4x4[], Vector4[])> Sent = new List<(Mesh, Material, MaterialPropertyBlock, Matrix4x4[], Vector4[])>();
+        public static void RenderMeshInstanced(in RenderParams rp, Mesh m, int sub, Matrix4x4[] at, int count = -1, int start = 0) => RenderMeshInstanced(rp, m, sub, at.ToList(), count, start);
         public static void RenderMeshInstanced(in RenderParams rp, Mesh m, int sub, List<Matrix4x4> at, int count = -1, int start = 0)
         {
             Vector4[] tint = rp.matProps != null && rp.matProps.set.TryGetValue("_Tint", out object o) ? (Vector4[])o : null;
@@ -288,7 +295,7 @@ namespace DusklineChecks
 
         static string Tex(Texture t)
         {
-            if (t.file != null) return "{\"file\":\"" + t.file + "\"}";
+            if (t.file != null) return "{\"file\":\"" + t.file + "\"" + (t is Texture2DArray ? ",\"array\":1" : "") + "}";
             string f = $"t{t.GetInstanceID()}_{t.version}.bin";
             if (_written.Add(Dir + f)) File.WriteAllBytes(Path.Combine(Dir, f), t.data);
             return $"{{\"bin\":\"{f}\",\"w\":{t.width},\"h\":{t.height},\"format\":\"{t.format}\",\"clamp\":{(t.wrapMode == TextureWrapMode.Clamp ? 1 : 0)},\"mips\":{(t.mips ? 1 : 0)},\"linear\":{(t.linear ? 1 : 0)},\"point\":{(t.filterMode == FilterMode.Point ? 1 : 0)}}}";
@@ -317,7 +324,7 @@ namespace DusklineChecks
             var s = new StringBuilder("{\"globals\":" + Set(Shader.Globals));
             Transform ct = cam.transform; Vector3 cp = ct.position; Quaternion cq = ct.rotation;
             s.Append($",\"cam\":{{\"pos\":{Arr(new[] { cp.x, cp.y, cp.z })},\"rot\":{Arr(new[] { cq.x, cq.y, cq.z, cq.w })},\"fov\":{F(cam.fieldOfView)},\"near\":{F(cam.nearClipPlane)},\"far\":{F(cam.farClipPlane)}}}");
-            s.Append(",\"sky\":" + (RenderSettings.skybox == null ? "null" : $"{{\"shader\":\"{RenderSettings.skybox.shader.name}\"}}") + ",\"draws\":[");
+            s.Append(",\"sky\":" + (RenderSettings.skybox == null ? "null" : $"{{\"shader\":\"{RenderSettings.skybox.shader.name}\",\"props\":{Set(RenderSettings.skybox.p.set)}}}") + ",\"draws\":[");
             bool first = true;
             void Draw(string name, Mesh m, Material mat, Props over, string meshFile, List<Matrix4x4> at, Vector4[] tint)
             {

@@ -8,7 +8,8 @@ namespace Duskline.Setup
     public class ImportRules : AssetPostprocessor
     {
         const string Root = "Assets/Duskline/Resources/";
-        public override uint GetVersion() => 3;
+        public override uint GetVersion() => 5;
+        const int LAYERS = 14;                           // in the surface strips, side by side
 
         void OnPreprocessTexture() { if (assetPath.StartsWith(Root)) Texture((TextureImporter)assetImporter, assetPath); }
         void OnPreprocessAudio() { if (assetPath.StartsWith(Root)) Audio((AudioImporter)assetImporter, assetPath); }
@@ -20,17 +21,25 @@ namespace Duskline.Setup
             bool letters = path.Contains("/UI/"), light = path.Contains("_day") || path.Contains("_lamp"), home = path.Contains("/home_");
             t.textureType = TextureImporterType.Default;
             t.sRGBTexture = !Numbers(path);
-            t.alphaSource = TextureImporterAlphaSource.None;
+            bool leaves = path.Contains("/leaves");
+            t.alphaSource = leaves ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None; t.alphaIsTransparency = false;
+            t.mipMapsPreserveCoverage = leaves; t.alphaTestReferenceValue = 0.42f;
             t.mipmapEnabled = !letters;
-            t.wrapMode = letters || home ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+            t.wrapMode = letters || home || leaves ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
             t.filterMode = letters ? FilterMode.Bilinear : FilterMode.Trilinear;
             t.anisoLevel = letters ? 0 : 4;
             t.maxTextureSize = 4096;
+            if (path.Contains("/surface_"))
+            {
+                var s = new TextureImporterSettings(); t.ReadTextureSettings(s);
+                s.textureShape = TextureImporterShape.Texture2DArray; s.flipbookColumns = LAYERS; s.flipbookRows = 1;
+                t.SetTextureSettings(s); t.maxTextureSize = 16384; t.anisoLevel = 8;
+            }
             t.npotScale = TextureImporterNPOTScale.None;
             t.textureCompression = letters ? TextureImporterCompression.Uncompressed : TextureImporterCompression.CompressedHQ;
             t.SetPlatformTextureSettings(new TextureImporterPlatformSettings
             {
-                name = "Android", overridden = true, maxTextureSize = 4096,
+                name = "Android", overridden = true, maxTextureSize = path.Contains("/surface_") ? 16384 : 4096,
                 format = letters ? TextureImporterFormat.RGBA32 : light || path.Contains("_normal") ? TextureImporterFormat.ASTC_4x4 : TextureImporterFormat.ASTC_6x6,
             });
         }
@@ -46,10 +55,10 @@ namespace Duskline.Setup
         /// Catches files that came in before these rules were compiled.
         public static void Check()
         {
-            foreach (string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { Root.TrimEnd('/') }))
+            foreach (string guid in AssetDatabase.FindAssets("t:Texture", new[] { Root.TrimEnd('/') }))
             {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (AssetImporter.GetAtPath(path) is TextureImporter t && (t.sRGBTexture == Numbers(path) || t.textureType != TextureImporterType.Default || !t.GetPlatformTextureSettings("Android").overridden)) t.SaveAndReimport();
+                if (AssetImporter.GetAtPath(path) is TextureImporter t && (t.sRGBTexture == Numbers(path) || t.textureType != TextureImporterType.Default || path.Contains("/surface_") != (t.textureShape == TextureImporterShape.Texture2DArray) || !t.GetPlatformTextureSettings("Android").overridden)) t.SaveAndReimport();
             }
         }
     }

@@ -67,7 +67,7 @@ Shader "Duskline/Suit"
                 float3 fres = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - nv, 5.0);
 
                 float3 amb = lerp(_AmbLow.rgb * 1.6, _AmbHigh.rgb * 1.35, 0.5 + 0.5 * n.y) * lerp(0.55, 1.0, dusky);
-                amb += _WarmCol.rgb * 1.3 * max(dot(n.xz, normalize(_SunDir.xz)) * 0.85 + 0.15, 0.0) + float3(1.0, 0.52, 0.22) * _Street * _Night.x * (0.35 - 0.25 * n.y);
+                amb += _WarmCol.rgb * 1.3 * max(dot(n.xz, _SunFlat.xy) * 0.85 + 0.15, 0.0) + float3(1.0, 0.52, 0.22) * _Street * _Night.x * (0.35 - 0.25 * n.y);
                 amb = lerp(amb, float3(1.0, 0.70, 0.44) * (0.42 + 0.22 * n.y) + _AmbHigh.rgb * 0.25, _Indoors);
                 float3 col = a.rgb * (1.0 - metal) * amb * ao;
                 float3 r = reflect(-v, n);

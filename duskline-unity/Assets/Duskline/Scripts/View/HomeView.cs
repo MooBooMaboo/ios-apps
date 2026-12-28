@@ -32,7 +32,7 @@ namespace Duskline
         public void Update(Vector3 eye)
         {
             Vector3 to = eye - (City.RoomLo + City.RoomHi) * 0.5f;
-            bool see = to.sqrMagnitude < 140f * 140f && (eye.x < City.RoomLo.x || eye.z < City.RoomLo.z || G.Len(to) < 9f);
+            bool see = to.sqrMagnitude < 140f * 140f && (eye.x < City.RoomLo.x || eye.z < City.RoomLo.z || G.Len(to) < 9f) && Sight.Sees(City.RoomLo, City.RoomHi);
             if (see == shown) return;
             shown = see; _inside.SetActive(see); _panes.SetActive(see);
         }

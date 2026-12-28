@@ -50,22 +50,40 @@ namespace Duskline
         float _k = 1f, _length = 2.6f, _held;
         int _step = 2;                                 // cycle: index of the time we are at
         readonly float[] _heights = new float[HW * HH];
-        readonly Texture2D _shadow, _sky;
+        readonly Texture2D _shadow, _sky, _map, _look;
+        const int LW = 32, LH = 128;                  // the painted sky
+        readonly ushort[] _paint = new ushort[LW * LH * 4];
         Task<ushort[]> _baking; Vector3 _bakingFor;
 
         public Daylight(City city)
         {
             // Height map: buildings only. Things that hang in the air (bridges, cranes) cast nothing.
+            var look = new Color32[HW * HH];
             foreach (City.Part p in city.parts)
             {
                 if (p.style > Style.Plain || p.hi.y - p.lo.y <= 2.5f || (p.lo.y >= 1f && p.lo.y <= 20f) || Mathf.Abs(p.hi.x - p.lo.x - 26.8f) < 0.01f) continue;
                 int x0 = Mathf.Clamp(Mathf.RoundToInt(p.lo.x) + HW / 2, 0, HW), x1 = Mathf.Clamp(Mathf.RoundToInt(p.hi.x) + HW / 2, 0, HW);
                 int z0 = Mathf.Clamp(Mathf.RoundToInt(p.lo.z) + HH / 2, 0, HH), z1 = Mathf.Clamp(Mathf.RoundToInt(p.hi.z) + HH / 2, 0, HH);
-                for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) _heights[z * HW + x] = Mathf.Max(_heights[z * HW + x], p.hi.y);
+                for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++)
+                {
+                    int q = z * HW + x; if (_heights[q] >= p.hi.y) continue;
+                    _heights[q] = p.hi.y; look[q] = new Color32((byte)(p.tint.x * 255f), (byte)(p.tint.y * 255f), (byte)(p.tint.z * 255f), (byte)Mathf.Min(255f, p.hi.y / TOP * 255f));
+                }
             }
+            // The same city as a picture, for windows and puddles to mirror.
+            _map = new Texture2D(HW, HH, TextureFormat.RGBA32, false, true) { name = "City map", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            _map.SetPixels32(look); _map.Apply(false, false);
+            Shader.SetGlobalTexture("_CityMap", _map);
             _shadow = new Texture2D(MW, MH, TextureFormat.RHalf, false, true) { name = "Shadow map", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             _sky = new Texture2D(SW, SH, TextureFormat.RGHalf, false, true) { name = "Open sky map", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
             _sky.SetPixelData(BakeSky(), 0); _sky.Apply(false, false);
+            _look = new Texture2D(LW, LH, TextureFormat.RGBAHalf, false, true) { name = "Sky colours", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            Shader.SetGlobalTexture("_SkyLook", _look);
+            var noise = new Texture2D(128, 128, TextureFormat.RGBA32, false, true) { name = "Noise", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Bilinear };
+            var dots = new Color32[128 * 128]; var dice = new City.Rng(4242); byte Roll() => (byte)(dice.Next() * 255.99);
+            for (int q = 0; q < dots.Length; q++) { byte a = Roll(), b = Roll(), c = Roll(); dots[q] = new Color32(a, b, c, Roll()); }
+            noise.SetPixels32(dots); noise.Apply(false, true);
+            Shader.SetGlobalTexture("_NoiseMap", noise);
             Shader.SetGlobalTexture("_ShadowMap", _shadow);
             Shader.SetGlobalTexture("_SkyMap", _sky);
         }
@@ -123,11 +141,11 @@ namespace Duskline
             return o;
         }
 
-        /// 16-bit float, for 0..1.
+        /// 16-bit float, for 0 and up.
         static ushort Half(float f)
         {
             if (f < 6.2e-5f) return 0;
-            int bits = BitConverter.ToInt32(BitConverter.GetBytes(Mathf.Min(f, 1f)), 0);
+            int bits = BitConverter.ToInt32(BitConverter.GetBytes(Mathf.Min(f, 60000f)), 0);
             return (ushort)((((bits >> 23) & 255) - 112) << 10 | (bits & 0x7fffff) >> 13);
         }
 
@@ -184,7 +202,25 @@ namespace Duskline
                 _now[i] = v;
                 Shader.SetGlobalVector(Ids[i], v);
             }
-            night = _now[13];
+            night = _now[13]; Paint();
+        }
+
+        /// The clear sky for every height and every angle from the sun, once, instead of several times in every pixel.
+        void Paint()
+        {
+            Vector3 flat = G.Norm(new Vector3(sun.x, 0, sun.z)); Shader.SetGlobalVector("_SunFlat", new Vector4(flat.x, flat.z, 0, 0));
+            Vector3 C(int i) => new Vector3(_now[i].x, _now[i].y, _now[i].z);
+            Vector3 far = C(3), near = C(4), midFar = C(5), midNear = C(6), top = C(7);
+            for (int row = 0; row < LH; row++)
+            {
+                float y = row / (LH - 1f); y *= y; float a = G.Smooth(0f, 0.17f, y), b = G.Smooth(0.07f, 0.62f, y);
+                for (int col = 0; col < LW; col++)
+                {
+                    float s = col / (LW - 1f); Vector3 low = Vector3.Lerp(far, near, s * s * s), mid = Vector3.Lerp(midFar, midNear, s * s), c = Vector3.Lerp(Vector3.Lerp(low, mid, a), top, b); int q = (row * LW + col) * 4;
+                    _paint[q] = Half(c.x); _paint[q + 1] = Half(c.y); _paint[q + 2] = Half(c.z); _paint[q + 3] = 15360;
+                }
+            }
+            _look.SetPixelData(_paint, 0); _look.Apply(false, false);
         }
 
         /// The map in the corner of your eye is drawn from the same heights.

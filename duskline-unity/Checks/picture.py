@@ -7,6 +7,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SH = HERE + '/../Assets/Duskline/Resources/Shaders'
 SEM = {'POSITION': 'p', 'NORMAL': 'n', 'TANGENT': 't', 'COLOR': 'c', 'TEXCOORD0': '0', 'TEXCOORD1': '1', 'TEXCOORD2': '2', 'TEXCOORD3': '3'}
 
+WEIGH = None        # cost.py hangs its counter in here
+SOLID = False       # and may leave out what is see-through
 class Prog: pass
 def build(ctx, name, tmp):
     src = open(f'{SH}/{name}.shader').read()
@@ -17,8 +19,9 @@ def build(ctx, name, tmp):
     f = f'{tmp}/{name}.hlsl'; open(f, 'w').write('\n' * (line - 1) + re.sub(r'#pragma [^\n]*', '', body))
     code = {}; refl = {}
     for st in ('vert', 'frag'):
-        r = subprocess.run(['glslangValidator', '-D', '-V', '-S', st, '-e', st, '--auto-map-bindings', '--auto-map-locations', '-I' + SH, '-I' + tmp + '/inc', '-o', f'{f}.{st}.spv', f], capture_output=True, text=True)
+        r = subprocess.run(['glslangValidator', '-D', '-V', '-Dhalf=min16float', '-Dhalf2=min16float2', '-Dhalf3=min16float3', '-Dhalf4=min16float4', '-S', st, '-e', st, '--auto-map-bindings', '--auto-map-locations', '-I' + SH, '-I' + tmp + '/inc', '-o', f'{f}.{st}.spv', f], capture_output=True, text=True)
         if r.returncode: raise SystemExit(name + ' ' + st + '\n' + '\n'.join(l for l in r.stdout.split('\n') if 'ERROR' in l)[:3000])
+        if WEIGH and st == 'frag': WEIGH(name, f'{f}.{st}.spv')
         a = ['spirv-cross', f'{f}.{st}.spv', '--version', '330', '--no-es', '--output', f'{f}.{st}'] + (['--fixup-clipspace'] if st == 'vert' else [])
         subprocess.run(a, check=True)
         refl[st] = json.loads(subprocess.run(['spirv-cross', f'{f}.{st}.spv', '--reflect'], capture_output=True, text=True).stdout)
@@ -40,7 +43,8 @@ def build(ctx, name, tmp):
     p.attrs = {'i_' + n: SEM[s] for n, s in re.findall(r'(\w+) : (\w+);', struct_a) if s in SEM}
     p.cull = re.search(r'Cull (\w+)', src).group(1) != 'Off'; p.zwrite = 'ZWrite On' in src; p.ztest = 'ZTest Always' not in src
     b = re.search(r'Blend (.*)', src); p.blend = b.group(1).strip() if b else ''
-    q = re.search(r'"Queue" = "(\w+)([+-]\d+)?"', src); p.queue = {'Background': 1000, 'Geometry': 2000, 'Transparent': 3000}[q.group(1)] + int(q.group(2) or 0)
+    q = re.search(r'"Queue" = "(\w+)([+-]\d+)?"', src); p.queue = {'Background': 1000, 'Geometry': 2000, 'AlphaTest': 2450, 'Transparent': 3000}[q.group(1)] + int(q.group(2) or 0)
+    p.a2c = 'AlphaToMask On' in src
     p.defaults = {n: [float(x) for x in v.strip('()').split(',')] if v.startswith('(') else float(v) for n, v in re.findall(r'(_\w+) \("[^"]*", \w+\) = (\([^)]*\)|-?[\d.]+)', src)}
     p.texdef = dict(re.findall(r'(_\w+) \("[^"]*", 2D\) = "(\w+)"', src))
     return p
@@ -48,7 +52,7 @@ def build(ctx, name, tmp):
 class Drawer:
     def __init__(s, folder):
         s.dir = folder; s.ctx = moderngl.create_context(standalone=True, backend='egl'); s.progs = {}; s.meshes = {}; s.tex = {}
-        s.tmp = '/tmp/duskline_glsl'; os.makedirs(s.tmp, exist_ok=True)
+        s.tmp = f'/tmp/duskline_glsl/{os.getpid()}'; os.makedirs(s.tmp, exist_ok=True)
         s.grey = s.ctx.texture((1, 1), 4, bytes([128, 128, 128, 255])); s.black = s.ctx.texture((1, 1), 4, bytes([0, 0, 0, 255])); s.white = s.ctx.texture((1, 1), 4, bytes([255] * 4))
     def prog(s, n):
         if n not in s.progs: s.progs[n] = build(s.ctx, n, s.tmp)
@@ -68,12 +72,15 @@ class Drawer:
         key = t.get('file') or t['bin']
         if key in s.tex: return s.tex[key]
         if 'file' in t:
-            im = Image.open(t['file']); lin = any(q in key for q in ('_orm', '_normal', 'letters', '_day', '_lamp'))
+            im = Image.open(t['file']); arr = t.get('array'); lin = any(q in key for q in ('_orm', '_normal', 'letters', '_day', '_lamp'))
             im = im.convert('RGBA'); a = np.asarray(im, 'f4')[::-1] / 255.0
             if not lin: a = a.copy(); c = a[..., :3]; a[..., :3] = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
-            x = s.ctx.texture(im.size, 4, a.astype('f2').tobytes(), dtype='f2'); x.build_mipmaps(); x.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR); x.anisotropy = 4.0
+            if arr:                                     # a strip of square layers
+                n = im.size[0] // im.size[1]; q = np.stack(np.split(a, n, axis=1)).astype('f2'); x = s.ctx.texture_array((im.size[1], im.size[1], n), 4, q.tobytes(), dtype='f2')
+            else: x = s.ctx.texture(im.size, 4, a.astype('f2').tobytes(), dtype='f2')
+            x.build_mipmaps(); x.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR); x.anisotropy = 4.0
         else:
-            fm = {'RHalf': (1, 'f2'), 'RGHalf': (2, 'f2'), 'RGBA32': (4, 'f1'), 'R8': (1, 'f1')}[t['format']]; raw = open(f"{s.dir}/{t['bin']}", 'rb').read()
+            fm = {'RHalf': (1, 'f2'), 'RGHalf': (2, 'f2'), 'RGBAHalf': (4, 'f2'), 'RGBA32': (4, 'f1'), 'R8': (1, 'f1')}[t['format']]; raw = open(f"{s.dir}/{t['bin']}", 'rb').read()
             if t['format'] == 'RGBA32' and not t['linear']:
                 a = np.frombuffer(raw, 'u1').reshape(-1, 4) / 255.0; c = a[:, :3]; a[:, :3] = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4); raw = a.astype('f2').tobytes(); fm = (4, 'f2')
             x = s.ctx.texture((t['w'], t['h']), fm[0], raw, dtype=fm[1], alignment=1)
@@ -81,25 +88,26 @@ class Drawer:
             else: x.filter = (moderngl.LINEAR, moderngl.LINEAR) if not t['point'] else (moderngl.NEAREST, moderngl.NEAREST)
             x.repeat_x = x.repeat_y = not t['clamp']
         s.tex[key] = x; return x
-    def frame(s, file, size, ss=1):
+    def frame(s, file, size, ss=1, over=None):
         fr = json.load(open(file)); w, h = size[0] * ss, size[1] * ss; c = fr['cam']
         x, y, z, q = c['rot']; R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * q), 2 * (x * z + y * q)], [2 * (x * y + z * q), 1 - 2 * (x * x + z * z), 2 * (y * z - x * q)], [2 * (x * z - y * q), 2 * (y * z + x * q), 1 - 2 * (x * x + y * y)]])
         V = np.eye(4); V[:3, :3] = R.T; V[:3, 3] = -R.T @ np.array(c['pos'])
         f = 1 / np.tan(np.radians(c['fov']) / 2); n, fa = c['near'], c['far']
         P = np.array([[f * h / w, 0, 0, 0], [0, f, 0, 0], [0, 0, fa / (fa - n), -n * fa / (fa - n)], [0, 0, 1, 0]]); VP = P @ V
-        col = s.ctx.renderbuffer((w, h), 4, samples=4, dtype='f2'); dep = s.ctx.depth_renderbuffer((w, h), samples=4); fbo = s.ctx.framebuffer([col], dep)
+        many = 0 if WEIGH else 4; col = s.ctx.renderbuffer((w, h), 4, samples=many, dtype='f4' if WEIGH else 'f2'); dep = s.ctx.depth_renderbuffer((w, h), samples=many); fbo = s.ctx.framebuffer([col], dep)
         fbo.use(); s.ctx.viewport = (0, 0, w, h); fbo.clear(0, 0, 0, 1, depth=1.0); s.ctx.front_face = 'cw'
-        base = dict(fr['globals']); base['_WorldSpaceCameraPos'] = c['pos']; base['unity_MatrixVP'] = VP.flatten().tolist()
+        base = dict(fr['globals']); base['_WorldSpaceCameraPos'] = c['pos']; base['unity_MatrixVP'] = VP.flatten().tolist(); base.update(over or {})
         draws = [(s.prog(d['shader']), d) for d in fr['draws']]
         if fr['sky']:
             if 'sky' not in s.meshes:
                 v = np.array([[a, b, e] for a in (-1, 1) for b in (-1, 1) for e in (-1, 1)], 'f4'); g = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]
                 s.meshes['sky'] = {'ibo': s.ctx.buffer(np.array(g, 'i4').tobytes()), 'data': {'p': np.hstack([v * 1000, np.ones((8, 1), 'f4')])}, 'n': 36, 'nv': 8, 'vbo': {}}
-            m = np.eye(4); m[:3, 3] = c['pos']; draws.append((s.prog(fr['sky']['shader']), {'mesh': 'sky', 'props': {}, 'at': [m.flatten().tolist()], 'queue': 2500, 'shader': 'Sky'}))
+            m = np.eye(4); m[:3, 3] = c['pos']; draws.append((s.prog(fr['sky']['shader']), {'mesh': 'sky', 'props': fr['sky'].get('props', {}), 'at': [m.flatten().tolist()], 'queue': 2500, 'shader': 'Sky'}))
         far = lambda d: -np.linalg.norm(np.array(d['at'][0]).reshape(4, 4)[:3, 3] - np.array(c['pos']))
         qu = lambda pd: pd[1]['queue'] if pd[1]['queue'] >= 0 else pd[0].queue
         draws.sort(key=lambda pd: (qu(pd), far(pd[1]) if qu(pd) > 2500 else 0))
         for p, d in draws:
+            if SOLID and p.blend: continue
             m = s.mesh(d['mesh'])
             s.ctx.disable(moderngl.CULL_FACE | moderngl.BLEND | moderngl.DEPTH_TEST)
             s.ctx.enable(moderngl.DEPTH_TEST)
@@ -107,7 +115,9 @@ class Drawer:
             if d['shader'] == 'Sky': s.ctx.depth_func = '<='
             if p.cull: s.ctx.enable(moderngl.CULL_FACE)
             fbo.depth_mask = p.zwrite
-            if p.blend: s.ctx.enable(moderngl.BLEND); s.ctx.blend_func = (moderngl.ONE, moderngl.ONE) if p.blend == 'One One' else (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ONE, moderngl.ONE)
+            (s.ctx.enable_direct if p.a2c and not WEIGH else s.ctx.disable_direct)(0x809E)
+            if p.blend and WEIGH: s.ctx.enable(moderngl.BLEND); s.ctx.blend_func = moderngl.ONE, moderngl.ONE
+            elif p.blend: s.ctx.enable(moderngl.BLEND); s.ctx.blend_func = (moderngl.ONE, moderngl.ONE) if p.blend == 'One One' else (moderngl.ONE, moderngl.ONE_MINUS_SRC_ALPHA) if p.blend == 'One OneMinusSrcAlpha' else (moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA, moderngl.ONE, moderngl.ONE)
             vals = dict(p.defaults); vals.update(base); vals.update({k: v for k, v in d['props'].items() if v is not None})
             unit = 0
             for u in p.gl:
@@ -141,7 +151,9 @@ class Drawer:
                     ub = s.ctx.buffer(bytes(buf)); ub.bind_to_uniform_block(bi); p.gl[bn].binding = bi; keep.append(ub)
                 vao.render()
                 for u in keep: u.release()
-        fbo.depth_mask = True
+        fbo.depth_mask = True; s.ctx.disable_direct(0x809E)
+        if WEIGH:
+            a = np.frombuffer(fbo.read(components=4, dtype='f4'), 'f4').reshape(h, w, 4)[::-1]; [o.release() for o in (col, dep, fbo)]; return a
         out = s.ctx.simple_framebuffer((w, h), 4, dtype='f2'); s.ctx.copy_framebuffer(out, fbo)
         a = np.frombuffer(out.read(components=3, dtype='f2'), 'f2').reshape(h, w, 3)[::-1].astype('f4').clip(0, 1)
         if ss > 1: a = a.reshape(size[1], ss, size[0], ss, 3).mean((1, 3))

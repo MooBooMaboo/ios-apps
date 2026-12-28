@@ -14,10 +14,16 @@ namespace Duskline
         /// Everything added passes through this pose first.
         public Xform at = Xform.Identity;
         public float scale = 1f;
+        /// What it is made of: a layer of the surface textures plus one (0 is bare), and how polished it is.
+        public Vector2 skin;
+        /// For shapes seen from far off: fewer sides, no bevels.
+        public bool coarse;
+        public MeshKit Of(int layer, float polish = 0f) { skin = new Vector2(layer + 1, polish); return this; }
+        public MeshKit Bare(float polish = 0f) { skin = new Vector2(0, polish); return this; }
 
         public int Vert(Vector3 p, Vector3 normal, Color col, Vector2 t = default)
         {
-            v.Add(at * (p * scale)); n.Add(at.b * normal); c.Add(col); uv.Add(t);
+            v.Add(at * (p * scale)); n.Add(at.b * normal); c.Add(col); uv.Add(t.x == 0f && t.y == 0f ? skin : t);
             return v.Count - 1;
         }
 
@@ -39,6 +45,7 @@ namespace Duskline
         public MeshKit Span(Vector3 lo, Vector3 hi, Color col, float cut = 0f)
         {
             Vector3 mid = (lo + hi) * 0.5f, h = (hi - lo) * 0.5f;
+            if (coarse) cut = 0f;
             cut = Mathf.Min(cut, Mathf.Min(h.x, Mathf.Min(h.y, h.z)) * 0.9f);
             for (int axis = 0; axis < 3; axis++)
             {
@@ -75,6 +82,7 @@ namespace Duskline
         public MeshKit Rod(Vector3 a, Vector3 b, float ra, float rb, Color col, int sides = 8, bool caps = true)
         {
             Vector3 d = G.Norm(b - a), x = G.Norm(G.Cross(Mathf.Abs(d.y) < 0.9f ? G.Up : G.Right, d)), y = G.Cross(d, x);
+            if (coarse) { sides = Mathf.Max(3, sides / 2); caps &= ra > 0.5f; }
             float slope = (ra - rb) / Mathf.Max(G.Dist(a, b), 1e-4f);
             int k = v.Count;
             for (int s = 0; s <= sides; s++)
