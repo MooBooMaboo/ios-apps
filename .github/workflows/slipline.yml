@@ -42,3 +42,29 @@ jobs:
             sips -s format jpeg -s formatOptions 50 -Z 1000 shot$i.png --out shot$i.jpg > /dev/null
             echo "SHOT$i $(base64 -i shot$i.jpg | tr -d '\n')"
           done
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults: { run: { working-directory: Slipline } }
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build for device, unsigned
+        run: |
+          xcodebuild -project Slipline.xcodeproj -scheme Slipline -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build > build.log 2>&1 || {
+              grep -E "error:|BUILD FAILED" build.log | sort -u | head -40; tail -40 build.log; exit 1; }
+      - name: Package
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Slipline.app Payload/
+          lipo -info Payload/Slipline.app/Slipline
+          plutil -p Payload/Slipline.app/Info.plist
+          ls -la Payload/Slipline.app
+          zip -qry Slipline-unsigned.ipa Payload
+          shasum -a 256 Slipline-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Slipline-unsigned-ipa
+          path: Slipline/Slipline-unsigned.ipa
+          if-no-files-found: error
