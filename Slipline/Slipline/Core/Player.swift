@@ -43,6 +43,17 @@ struct Player {
     var swingHand = 1               // +1 left hand, -1 right hand
     var swingStyle = 0
     var swingPhase: Float = 0       // 0 back, 0.5 bottom, 1 front
+    var tension: Float = 0          // pull of the line, m/s²
+    var stretch: Float = 0          // how far past its rest length the line is
+    private var reel: Float = 0     // m/s of line being wound in
+    private var turnRate: Float = 0 // eased steering
+    private var travel = Vec3(0, 0, 1) // eased flat heading the arc is measured along
+    private var aim = Vec3(0, 0, 1) // where the catch wants to send the body
+    // A push spread over a moment instead of one frame.
+    /// Where the body is drawn relative to where it is. Hops over ledges move `pos` at once; this glides after it.
+    private(set) var glide = Vec3.zero
+    private var glideRate = Vec3.zero
+    private var push = Vec3.zero, pushTime: Float = 0, pushSpan: Float = 1
     var airTime: Float = 0
     var airJumps = 0                // air pulls used since the last contact
     var reattach: Float = 0
@@ -52,7 +63,7 @@ struct Player {
     var zipTarget = Vec3.zero, zipFrom = Vec3.zero, zipNormal = Vec3.zero
     var zipLaunch = false
     var launchClip: LaunchKind = .jump
-    enum LaunchKind { case jump, launch, wallKick, vault, airPull, none }
+    enum LaunchKind { case jump, launch, wallKick, vault, airPull, release, none }
     var trick = -1, trickTime: Float = 0, nextTrick = 0
     var coyote: Float = 0
     var sprint: Float = 0
@@ -114,6 +125,11 @@ extension Player {
         tetherCooldown = max(0, tetherCooldown - dt)
 
         if input.zip, let z = zipSpot, state != .zip { startZip(z, emit) }
+        if state == .air || state == .swing { applyPush(dt) } else { pushTime = 0 }
+        // Critically damped, so the glide neither jerks nor overshoots.
+        let k: Float = 16, e = expf(-k * dt), v = glideRate + glide * k
+        glide = (glide + v * dt) * e
+        glideRate = (glideRate - v * k * dt) * e
 
         switch state {
         case .ground, .land: run(dt, input, wish, city, emit)
@@ -127,6 +143,29 @@ extension Player {
         if abs(pos.x) > City.half + 60 || abs(pos.z) > City.half + 60 {
             vel -= unit(pos.flat) * 60 * dt
         }
+    }
+
+    /// Puts the feet on top of a ledge and just past its lip.
+    private mutating func hop(over top: Float, _ n: Vec3, clearance: Float) {
+        let was = pos
+        pos.y = top + Player.half + clearance
+        pos -= n * 0.3
+        glide += was - pos
+    }
+
+    /// Adds `dv` to the velocity over `span` seconds with a smooth rise and fall.
+    private mutating func ease(_ dv: Vec3, over span: Float) {
+        push = dv
+        pushSpan = span
+        pushTime = span
+    }
+    private mutating func applyPush(_ dt: Float) {
+        guard pushTime > 0 else { return }
+        // Exact integral of a raised cosine, so the total does not depend on the frame rate.
+        func done(_ left: Float) -> Float { let u = 1 - left / pushSpan; return u - sinf(2 * .pi * u) / (2 * .pi) }
+        let next = max(0, pushTime - dt)
+        vel += push * (done(next) - done(pushTime))
+        pushTime = next
     }
 
     // MARK: Ground
@@ -162,6 +201,7 @@ extension Player {
 
         if input.swingPressed && control > 0 {
             jump(emit)
+            step(dt, city)
             return
         }
         // Run straight up walls.
@@ -171,8 +211,7 @@ extension Player {
             let b = city.solids[contact.solid].box
             let into = -dot(before.flat, n)
             if b.hi.y - feet.y < 1.6 && into > 2 { // vault low obstacles
-                pos.y = b.hi.y + Player.half + 0.05
-                pos -= n * 0.3
+                hop(over: b.hi.y, n, clearance: 0.05)
                 vel = before.flat * 0.95 + Vec3(0, 3.5, 0)
                 launchClip = .jump
                 enter(.air)
@@ -215,8 +254,9 @@ extension Player {
         airTime += dt
         fallPeak = max(fallPeak, pos.y)
         // Rising is floatier than falling; keeps arcs readable and dives fast.
-        let g = Player.gravity * (vel.y > 0 ? 0.85 : 1.08)
-        vel.y = max(vel.y - g * dt, -62)
+        let g = Player.gravity * lerp(1.08, 0.85, smoothstep(-6, 6, vel.y))
+        // Air drag grows with the square of the speed; a dive tops out near 64 m/s.
+        vel.y += (min(vel.y, 0) * min(vel.y, 0) * 0.0068 - g) * dt
         let h = vel.flat, s = length(h)
         if length2(wish) > 0.02 {
             let cap = max(s, 13)
@@ -245,6 +285,7 @@ extension Player {
         if (input.swingPressed || (input.swing && vel.y < 3)) && reattach <= 0 && trickTime(allowsSwing: input.swingPressed) {
             if attach(wish, city) {
                 emit(.attach)
+                step(dt, city)
                 return
             }
             reattach = 0.08
@@ -257,8 +298,7 @@ extension Player {
         if let n = c.wall, c.solid >= 0 {
             let b = city.solids[c.solid].box
             if b.hi.y - feet.y < 1.3 && b.hi.y - feet.y > 0 { // clipped the lip: hop over
-                pos.y = b.hi.y + Player.half + 0.02
-                pos -= n * 0.3
+                hop(over: b.hi.y, n, clearance: 0.02)
                 vel = before.flat * 0.8 + Vec3(0, 2.5, 0)
                 trick = -1
                 launchClip = .vault
@@ -285,8 +325,8 @@ extension Player {
     private mutating func airPull(_ wish: Vec3, _ emit: (GameEvent) -> Void) {
         let dir = length2(wish) > 0.05 ? unit(wish) : forward
         let s = max(24, min(length(vel.flat) + 5, 36))
-        vel = dir * s + Vec3(0, max(vel.y * 0.2, 0) + 6.5, 0)
-        facing = yaw(of: dir)
+        ease(dir * s + Vec3(0, max(vel.y * 0.2, 0) + 6.5, 0) - vel, over: 0.2)
+        facing += wrapAngle(yaw(of: dir) - facing) * 0.5
         airJumps += 1
         tetherCooldown = 0.45
         trick = -1
@@ -327,7 +367,9 @@ extension Player {
         let home = abs(pos.x) > City.half || abs(pos.z) > City.half ? unit(-pos.flat)
             : Vec3(pos.x < City.canalX(pos.z) ? -1 : 1, 0, 0)
         pos.y = City.waterY + Player.half + 0.1
-        vel = home * 23 + Vec3(0, 25, 0)
+        // Bobs clear at once, then the line takes over.
+        vel = home * 9 + Vec3(0, 11, 0)
+        ease(home * 14 + Vec3(0, 18, 0), over: 0.3)
         facing = yaw(of: home)
         lines = [(pos + home * 30 + Vec3(0, 26, 0), true, 0.35)]
         airJumps = 0
@@ -373,60 +415,86 @@ extension Player {
         swingStyle = (swingStyle + 1) % Clips.swings.count
         airJumps = 0
         trick = -1
-        // A little snap of speed on every catch keeps the rhythm going.
-        let s = max(length(vel.flat), 13)
-        vel = dir * s + Vec3(0, vel.y * 0.92, 0)
-        swingPhase = 0.1
+        // The body keeps every bit of the speed it came in with; the line takes it from here.
+        aim = dir
+        travel = length(h) > 3 ? unit(h) : dir
+        tension = 0
+        stretch = 0
+        reel = 0
+        turnRate = 0
+        swingPhase = phase(arcAngle)
         enter(.swing)
         return true
     }
 
+    /// Angle of the line from hanging straight down, positive once past the bottom.
+    private var arcAngle: Float {
+        let d = pivot - pos
+        return atan2f(-dot(d, travel), d.y)
+    }
+    private func phase(_ angle: Float) -> Float { saturate(0.5 + angle / (2 * 62 * degrees)) }
+
+    // The line behaves like a stiff bungee on a reel with a slipping brake.
+    private static let stiffness: Float = 85, lineDamping: Float = 15, brake: Float = 135
+
     private mutating func swing(_ dt: Float, _ input: PadInput, _ wish: Vec3, _ city: City, _ emit: (GameEvent) -> Void) {
-        vel.y -= Player.gravity * 1.0 * dt
-        // Steering swings the heading round and carries the pivot with it.
         let h = vel.flat, s = length(h)
-        if length2(wish) > 0.04 && s > 1 {
-            let turn = clamp(wrapAngle(yaw(of: wish) - yaw(of: h)), -1, 1) * 1.7 * dt * min(1, length(wish))
-            let q = ry(turn)
-            vel = q.act(vel)
-            pivot = pos + q.act(pivot - pos)
+        if s > 1 { travel = unit(lerp(travel, h / s, damp(9, dt)), travel) }
+        let angle = arcAngle
+        swingPhase += (phase(angle) - swingPhase) * damp(16, dt)
+        // The grip closes over a fifth of a second, so a catch loads up instead of snapping.
+        let grip = smoothstep(0, 0.2, time)
+
+        // Steering: leaning off-line curves the arc, and the pivot comes round with it.
+        let steering = length2(wish) > 0.04, settle = !steering && time < 0.7
+        var want: Float = 0
+        if s > 1 && (steering || settle || time < 0.5) {
+            let goal = steering ? unit(wish) : aim
+            want = clamp(wrapAngle(yaw(of: goal) - yaw(of: h)) * 1.8, -1, 1) * 1.75 * (steering ? min(1, length(wish)) : 0.8)
         }
-        if s > 1 { facing += wrapAngle(yaw(of: vel) - facing) * damp(9, dt) }
+        turnRate += (want - turnRate) * damp(7, dt)
+        let q = ry(turnRate * dt)
+        vel = q.act(vel)
+        pivot = pos + q.act(pivot - pos)
+        if s > 1 { facing += wrapAngle(yaw(of: vel) - facing) * damp(8, dt) }
 
-        let fwd = heading(facing)
-        let toPivot = pivot - pos
-        let angle = atan2f(-dot(toPivot, fwd), toPivot.y) // + once past the bottom
-        swingPhase = saturate(0.5 + angle / (2 * 62 * degrees))
+        // Gravity, and air drag that only matters at speed.
+        let sp = length(vel), dir = unit(vel, travel)
+        vel.y -= Player.gravity * dt
+        vel -= vel * (0.55 * smoothstep(36, 58, sp) * dt)
+        // Pumping: the body drives through the fall and coasts up the far side.
+        let along = saturate(0.6 + dot(unit(wish, travel), travel))
+        let pump = 12.5 * (1 - smoothstep(-0.1, 0.6, angle)) * (1 - smoothstep(28, 42, sp)) + 16 * (1 - smoothstep(6, 15, sp))
+        vel += unit(lerp(dir, travel, 1 - smoothstep(4, 14, sp)), travel) * (pump * along * grip * dt)
 
-        // Pump on the way down, bleed nothing on the way up.
-        let sp = length(vel)
-        if sp < 40 && angle < 0.5 {
-            vel += unit(vel, fwd) * (wish.x * fwd.x + wish.z * fwd.z > -0.3 ? 11 : 2) * dt
-        } else if sp > 44 {
-            vel *= expf(-0.6 * dt)
-        }
-
-        // Reel in so the bottom of the arc clears whatever is below.
-        let ahead = pos + fwd * min(14, s * 0.5)
+        // Wind line in so the bottom of the arc clears whatever is below.
+        let ahead = pos + travel * min(18, s * 0.6)
         let ground = max(city.support(below: pos, radius: 0.5), city.support(below: Vec3(ahead.x, pos.y, ahead.z), radius: 0.5))
-        let safe = pivot.y - (ground + 3.2 + Player.half)
-        if rope > safe && safe > 5 { rope = max(safe, rope - 17 * dt) }
-        // Inextensible line: only pulls.
-        let next = pos + vel * dt
-        let d = next - pivot, l = length(d)
-        if l > rope {
-            let n = d / l
-            let out = dot(vel, n)
-            let before = length(vel)
-            if out > 0 {
-                vel -= n * out
-                // Redirect rather than lose the energy; a dive should turn into speed.
-                vel = unit(vel, fwd) * lerp(length(vel), before, 0.7)
-            }
-            vel -= n * min((l - rope) * 6, 14)
+        let safe = pivot.y - (ground + 3.4 + Player.half)
+        reel += ((safe > 5 ? clamp((rope - safe) * 3.5, 0, 21) : 0) - reel) * damp(10, dt)
+        rope = max(5, rope - reel * dt)
+
+        // The pull itself.
+        let d = pos - pivot, l = max(length(d), 0.01), n = d / l
+        let limit = lerp(8, Player.brake, grip)
+        if (l - rope) * Player.stiffness > limit { rope = l - limit / Player.stiffness } // brake slips, line pays out
+        stretch = max(0, l - rope)
+        let out = dot(vel, n)
+        tension = stretch > 0 ? clamp(stretch * Player.stiffness + out * Player.lineDamping * min(1, stretch / 0.4), 0, limit) : 0
+        vel -= n * (tension * dt)
+        // What the line takes out of a falling body it gives back along the arc, so dives turn into speed.
+        if out > 0 {
+            let t = vel - n * dot(vel, n)
+            vel += unit(t, travel) * (min(tension * out / max(length(t), 9), 48) * 0.62 * dt)
         }
 
-        let done = angle > 58 * degrees || (angle > 0.35 && vel.y < 1.5) || time > 4.5 || toPivot.y < 1
+        // Air cushion under the feet: legs tuck and the arc skims instead of slapping down.
+        let height = pos.y - Player.half - ground
+        if height < 2.6 && height > -0.5 && vel.y < 2 {
+            vel.y += ((2.6 - height) * 42 - min(vel.y, 0) * 5) * dt
+        }
+
+        let done = angle > 58 * degrees || (angle > 0.35 && vel.y < 1.5) || time > 4.5 || pivot.y - pos.y < 1
         if !input.swing || done {
             letGo(angle, manual: !input.swing, emit)
             _ = step(dt, city)
@@ -448,18 +516,17 @@ extension Player {
             let b = city.solids[c.solid].box
             let into = -dot(before, n)
             if b.hi.y - feet.y < 2 {
-                pos.y = b.hi.y + Player.half + 0.05
-                pos -= n * 0.3
+                hop(over: b.hi.y, n, clearance: 0.05)
                 vel = before.flat + Vec3(0, 5, 0)
                 launchClip = .vault
                 enter(.air)
             } else if into > length(before) * 0.45 || into > 14 {
                 startWall(n, before, emit)
             } else {
-                // Glancing contact: slide along and nudge the pivot off the wall.
+                // Glancing contact: slide along while the pivot eases off the wall.
                 vel = before + n * into
-                pivot += n * 1.5
-                pos += n * 0.05
+                pivot += n * (14 * dt)
+                pos += n * 0.02
             }
         }
     }
@@ -467,14 +534,17 @@ extension Player {
     private mutating func letGo(_ angle: Float, manual: Bool, _ emit: (GameEvent) -> Void) {
         let perfect = manual && angle > 22 * degrees && angle < 54 * degrees
         let fwd = unit(vel.flat, forward)
-        let lift: Float = perfect ? 8 : (angle > 0.1 ? 4.5 : 1.5)
-        vel += worldUp * lift + fwd * (perfect ? 5.5 : 2)
-        vel = vel.limited(to: 52)
-        if vel.y > 22 { vel.y = 22 }
+        let lift: Float = perfect ? 8.5 : (angle > 0.1 ? 4.5 : 1.5)
+        // Momentum carries straight on; the kick off the line comes in over the next quarter second.
+        var goal = (vel + worldUp * lift + fwd * (perfect ? 5.5 : 2)).limited(to: max(52, length(vel)))
+        goal.y = min(goal.y, max(22, vel.y))
+        ease(goal - vel, over: 0.26)
+        tension = 0
+        stretch = 0
         reattach = manual ? 0.12 : 0.34
         airTime = 0.2
         fallPeak = pos.y
-        launchClip = .none
+        launchClip = .release
         if perfect { focus = min(3, focus + 0.05); score += 25 }
         enter(.air)
         // A flourish on the way off, unless the player is about to grab the next line.
@@ -524,6 +594,7 @@ extension Player {
             pos += n * 0.1
             enter(.air)
             emit(.jump)
+            step(dt, city)
             return
         }
         vel -= n * 4 // stick
@@ -552,13 +623,17 @@ extension Player {
                   city.solids[c.solid].box.lo.y < pos.y {
             // Shoulder over the corner but still touching: tuck back in rather than flicker off and on.
             let b = city.solids[c.solid].box
+            let was = pos
             pos = Vec3(clamp(pos.x, b.lo.x - Player.radius - 0.01, b.hi.x + Player.radius + 0.01), pos.y,
                        clamp(pos.z, b.lo.z - Player.radius - 0.01, b.hi.z + Player.radius + 0.01))
             let inward = t * dot(b.center - pos, t)
+            glide += was - pos
             pos += unit(inward, .zero) * min(length(inward), 6 * dt)
             if side * dot(t, inward) < -0.1 && length(vel.flat) > 5 { // ran off the end on purpose
                 vel += n * 3 + worldUp * 3
-                pos += n * 0.1 + unit(vel.flat) * 0.5
+                let clear = n * 0.1 + unit(vel.flat) * 0.5
+                pos += clear
+                glide -= clear
                 launchClip = .none
                 facing = yaw(of: vel)
                 airTime = 0
@@ -664,7 +739,7 @@ extension Player {
         pos = next
         // Brush round corners the body is too wide for.
         _ = city.resolve(&pos, radius: 0.3, half: 0.6)
-        vel = (pos - was) / max(dt, 1e-4)
+        vel = ((pos - was) / max(dt, 1e-4)).limited(to: 75) // a brushed corner is not speed
         if u >= 1 {
             lines = []
             pos = zipTarget

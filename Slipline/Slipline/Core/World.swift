@@ -91,7 +91,9 @@ final class World {
         ambience(dt)
         camera.update(self, input, real, dt)
 
-        hero.update(player: player, world: self, dt: dt)
+        var shown = player
+        shown.pos += player.glide
+        hero.update(player: shown, world: self, dt: dt)
         for i in enemies.indices { enemyAnimators[i].update(enemy: enemies[i], playerHead: player.pos + Vec3(0, 0.6, 0), city: city, dt: dt) }
     }
 

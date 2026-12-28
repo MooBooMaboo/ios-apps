@@ -25,6 +25,8 @@ final class Renderer {
     private let heroSkin: Skin
     private let enemySkins: [Skin]
     private var fx = FXBuilder()
+    private let fastest: Int
+    private let load = GPULoad()
 
     private let staticPipe, staticShadowPipe, skinPipe, skinShadowPipe, skyPipe, fxPipe, blurPipe, finalPipe: MTLRenderPipelineState
     private let depthWrite, depthRead, depthSky: MTLDepthStencilState
@@ -39,7 +41,9 @@ final class Renderer {
         view.colorPixelFormat = .bgra8Unorm
         view.depthStencilPixelFormat = .invalid
         view.framebufferOnly = true
-        view.preferredFramesPerSecond = 60
+        // As fast as the screen goes; `pace` backs off if the phone cannot hold it.
+        fastest = UIScreen.main.maximumFramesPerSecond
+        view.preferredFramesPerSecond = fastest
 
         func upload<T>(_ a: [T]) -> MTLBuffer? {
             a.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared) }
@@ -148,7 +152,11 @@ final class Renderer {
 
         gate.wait()
         guard let cmd = queue.makeCommandBuffer() else { gate.signal(); return }
-        cmd.addCompletedHandler { [gate] _ in gate.signal() }
+        cmd.addCompletedHandler { [gate, load] c in
+            load.add(c.gpuEndTime - c.gpuStartTime)
+            gate.signal()
+        }
+        pace(view)
         frameIndex = (frameIndex + 1) % Renderer.inFlight
         let f = frames[frameIndex]
 
@@ -279,6 +287,13 @@ final class Renderer {
         cmd.commit()
     }
 
+    /// An even 60 looks smoother than an uneven 120, so drop once the GPU is close to its budget or the phone is hot.
+    private func pace(_ view: MTKView) {
+        guard fastest > 60, view.preferredFramesPerSecond > 60 else { return }
+        let hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        if hot || ProcessInfo.processInfo.isLowPowerModeEnabled || load.average > 0.0068 { view.preferredFramesPerSecond = 60 }
+    }
+
     /// Sun's-eye orthographic view around the hero, snapped to whole texels so shadows do not crawl.
     private func shadowMatrix(_ focus: Vec3) -> Mat4 {
         let half: Float = 80, range: Float = 260, s = Renderer.sun
@@ -300,4 +315,16 @@ final class Renderer {
         }
         return !out.contains(8)
     }
+}
+
+/// Running average of GPU time per frame. Written from Metal's completion thread.
+private final class GPULoad {
+    private let lock = NSLock()
+    private var value = 0.0, count = 0
+    func add(_ t: CFTimeInterval) {
+        lock.lock(); defer { lock.unlock() }
+        count += 1
+        if count > 30 { value += (t - value) * 0.02 } // the first frames include warm-up
+    }
+    var average: Double { lock.lock(); defer { lock.unlock() }; return value }
 }

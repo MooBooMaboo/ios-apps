@@ -18,6 +18,7 @@ final class GameSession: NSObject, ObservableObject, MTKViewDelegate {
     private var pilot = Autopilot()
     private let haptics = Haptics()
     private var lastFrame: CFTimeInterval = 0
+    private var drift = 0.0
     private var toastUntil: CFTimeInterval = 0
     private var hudTimer: CFTimeInterval = 0
     private var hintStep = 0
@@ -52,8 +53,7 @@ final class GameSession: NSObject, ObservableObject, MTKViewDelegate {
 
     func draw(in view: MTKView) {
         let now = CACurrentMediaTime()
-        let dt = Float(lastFrame == 0 ? 1 / 60 : min(now - lastFrame, 1 / 15))
-        lastFrame = now
+        let dt = Float(frameTime(now, 1 / Double(max(view.preferredFramesPerSecond, 30))))
         let demo = phase == .title || GameSession.autoplay
         if phase != .paused {
             var input = demo ? pilot.input(world, dt) : pad.consume()
@@ -72,6 +72,20 @@ final class GameSession: NSObject, ObservableObject, MTKViewDelegate {
             if s != speed { speed = s }
             if world.player.score != score { score = world.player.score }
         }
+    }
+
+    /// Frames reach the screen on an even beat even when the callback fires a little early or late, so time moves in
+    /// whole refreshes and any leftover is paid back gradually. Without this, motion shivers at high speed.
+    private func frameTime(_ now: CFTimeInterval, _ beat: Double) -> Double {
+        defer { lastFrame = now }
+        guard lastFrame > 0 else { return beat }
+        let raw = now - lastFrame
+        if raw > 1 / 15 { drift = 0; return 1 / 15 }
+        let even = max(1, (raw / beat).rounded()) * beat
+        drift += raw - even
+        let pay = min(max(drift * 0.08, -beat * 0.1), beat * 0.1)
+        drift -= pay
+        return even + pay
     }
 
     private func react(_ e: GameEvent, _ now: CFTimeInterval, live: Bool) {

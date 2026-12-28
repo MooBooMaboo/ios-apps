@@ -133,4 +133,62 @@ final class TraversalTests: XCTestCase {
             XCTAssertEqual(foot / s, 1, accuracy: 0.25, "at \(s) m/s")
         }
     }
+
+    /// Catching a line and letting it go bend the path; neither may jolt it.
+    func testLinesLoadUpGently() {
+        let w = World()
+        var bot = Autopilot(), last = w.player.vel, was = w.player.state, catches: [Float] = []
+        for _ in 0..<(60 * 240) {
+            w.update(frame, bot.input(w, frame))
+            w.events = []
+            if w.player.state == .swing && was == .air { catches.append(distance(w.player.vel, last) / frame) }
+            last = w.player.vel
+            was = w.player.state
+        }
+        XCTAssertGreaterThan(catches.count, 20)
+        XCTAssertLessThan(catches.sorted()[catches.count * 9 / 10], 60, "m/s² on the frame a line catches")
+    }
+
+    /// The same swing at 60 and 120 frames a second follows the same arc.
+    func testSwingDoesNotDependOnFrameRate() {
+        func fly(_ hz: Int) -> [Vec3] {
+            let w = World()
+            var pad = PadInput(), path: [Vec3] = []
+            pad.move = Vec2(0, 1)
+            pad.swing = true
+            pad.swingPressed = true
+            for i in 1...(hz * 3) {
+                w.camera.yaw = .pi / 2
+                w.update(1 / Float(hz), pad)
+                pad.swingPressed = false
+                if i % (hz / 4) == 0 { path.append(w.player.pos) }
+            }
+            return path
+        }
+        for (a, b) in zip(fly(60), fly(120)) { XCTAssertLessThan(distance(a, b), 1.5) }
+    }
+
+    /// On the run, a foot that is down stays put in the world.
+    func testFeetDoNotSlide() {
+        let w = World()
+        for s in [Float(5), 8.2, 13.5] {
+            var p = Player(), last: [Vec3] = [], slide: [Float] = []
+            p.pos = Vec3(-38, Player.half, -400)
+            p.enter(.ground)
+            for _ in 0..<240 {
+                p.vel = Vec3(0, 0, s)
+                p.pos.z += s * frame
+                p.gait += p.strideRate(s) * frame
+                w.hero.update(player: p, world: w, dt: frame)
+                let toes = [w.hero.skeleton[.toeL], w.hero.skeleton[.toeR]]
+                for k in 0..<2 where !last.isEmpty { // touching down, this frame and the one before
+                    let phase = (p.gait + (k == 0 ? 0 : 0.5)).truncatingRemainder(dividingBy: 1)
+                    if phase - p.strideRate(s) * frame > 0.02 && phase < 0.195 && toes[k].y < 0.07 { slide.append(abs(toes[k].z - last[k].z) / frame) }
+                }
+                last = toes
+            }
+            XCTAssertGreaterThan(slide.count, 10)
+            XCTAssertLessThan(slide.sorted()[slide.count * 9 / 10], 1, "m/s of slide at \(s) m/s")
+        }
+    }
 }

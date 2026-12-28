@@ -31,6 +31,13 @@ final class Animator {
     private var pullReach: Float = 0, pullPoint = Vec3.zero
     private var prevRibbons: [[Vec3]] = []
 
+    // Loose limbs: a springy pendulum driven by the forces on the body, in body space (x left, z forward).
+    private var sway = Vec2.zero, swayRate = Vec2.zero, swayAmount: Float = 0
+    private var lastVel = Vec3.zero, force = Vec3.zero
+    private var secondHand: Float = 0
+    // Planted feet: where each one is pinned while it carries weight.
+    private var pins = [Vec3](repeating: .zero, count: 2), pinned: [Float] = [0, 0], pinOff = [Vec3](repeating: .zero, count: 2)
+
     init(scale: Float) {
         self.scale = scale
         skeleton.scale = scale
@@ -46,6 +53,8 @@ final class Animator {
         /// Inertial blend rate; higher settles sooner.
         var blend: Float = 13
         var footIK = false
+        /// How freely limbs trail the body's motion.
+        var loose: Float = 0
         var axisRate: Float = 14
         var look: Vec3?
     }
@@ -75,6 +84,7 @@ final class Animator {
             t.floor = nil
             t.origin = p.pos
             t.token = p.motion &* 2 + (p.trick >= 0 ? 1 : 0) &+ 1_000_000
+            t.loose = p.trick >= 0 ? 0.25 : 0.8 * (1 - 0.6 * plungeBlend)
             airPose(p, &t, dt)
         case .swing:
             t.floor = nil
@@ -86,8 +96,9 @@ final class Animator {
             // Hang along the line, but never fully give up the horizon.
             t.up = unit(unit(p.pivot - p.pos, worldUp) * 0.85 + line * 0.25 + worldUp * 0.15)
             t.forward = unit(p.vel, fwd)
-            t.blend = 10
-            t.axisRate = 9
+            t.blend = 9
+            t.axisRate = 8
+            t.loose = 1
             handLine = (p.swingHand > 0 ? .armL : .armR, p.anchor)
         case .wall:
             let n = p.wallNormal, v = p.vel, s = length(v)
@@ -153,6 +164,7 @@ final class Animator {
         } else if p.state == .ground && speed < 1 {
             t.look = w.camera.look
         }
+        limbForces(p, t.loose, dt)
         let grounded = p.state == .ground
         solve(t, dt, speed: grounded ? speed : 0, facing: p.facing, bank: grounded)
 
@@ -162,12 +174,21 @@ final class Animator {
             gripArm = arm
             gripPoint = anchor
         }
-        armReach += ((handLine == nil ? 0 : 1) - armReach) * damp(handLine == nil ? 12 : 16, dt)
+        armReach += ((handLine == nil ? 0 : 1) - armReach) * damp(handLine == nil ? 9 : 14, dt)
         if armReach > 0.02 {
             let s = skeleton[gripArm], d = unit(gripPoint - s, worldUp)
             skeleton.reach(gripArm, s + d * 0.53, pole: skeleton.rotation(.chest).act(Vec3(gripArm == .armL ? 0.8 : -0.8, 0, -0.4)),
                            weight: smoothstep(0, 1, armReach))
         }
+        // Two-handed style: the other hand closes on the same line, just below.
+        let both = handLine != nil && p.swingStyle == 1
+        secondHand += ((both ? 1 : 0) - secondHand) * damp(both ? 8 : 12, dt)
+        if secondHand > 0.02 {
+            let grip = skeleton[gripArm == .armL ? .handL : .handR], arm = gripArm == .armL ? Bone.armR : .armL
+            skeleton.reach(arm, grip + unit(skeleton[gripArm] - gripPoint, -worldUp) * 0.13,
+                           pole: skeleton.rotation(.chest).act(Vec3(arm == .armL ? 0.8 : -0.8, -0.3, 0.3)), weight: smoothstep(0, 1, secondHand))
+        }
+        plantFeet(p, dt)
         // Zips: both arms throw towards the ledge, then haul.
         let throwing = p.state == .zip && p.time < Player.zipWindup
         if throwing, let l = p.lines.first { pullPoint = l.end }
@@ -180,6 +201,65 @@ final class Animator {
         matrices = skeleton.matrices()
     }
 
+    /// Works out how hard the body is being pulled and which way the wind blows, then lets the limbs lag behind.
+    private func limbForces(_ p: Player, _ loose: Float, _ dt: Float) {
+        guard dt > 1e-5 else { return }
+        // Specific force: zero in free fall, along the line in a swing. Impacts are capped to a firm shake.
+        let raw = ((p.vel - lastVel) / dt + worldUp * Player.gravity).limited(to: 120)
+        lastVel = p.vel
+        force += (raw - force) * damp(14, dt)
+        let inv = lastRoot.inverse, f = inv.act(force), wind = inv.act(p.vel)
+        let want = Vec2(clamp(-f.x * 0.010 - wind.x * 0.010, -0.55, 0.55), clamp(-f.z * 0.010 - wind.z * 0.007, -0.6, 0.6))
+        let w: Float = 9.5, n = max(1, Int((dt * 120).rounded(.up))), h = dt / Float(n)
+        for _ in 0..<n { // a little under-damped, for follow-through
+            swayRate += ((want - sway) * (w * w) - swayRate * (2 * 0.5 * w)) * h
+            sway += swayRate * h
+        }
+        swayAmount += (loose - swayAmount) * damp(8, dt)
+    }
+
+    /// Adds the lag to a pose. Joints further out trail more, the trunk counters a little.
+    private func trail(_ pose: inout Pose) {
+        guard swayAmount > 0.01 else { return }
+        let s = Vec2(clamp(sway.x, -0.7, 0.7), clamp(sway.y, -0.75, 0.75)) * swayAmount
+        // Rotation that carries a hanging limb towards (x, z).
+        func swing(_ k: Float) -> Quat { Quat.exp(Vec3(-s.y * k, 0, s.x * k)) }
+        pose[.spine] = swing(-0.12) * pose[.spine]
+        pose[.chest] = swing(-0.14) * pose[.chest]
+        pose[.head] = swing(0.12) * pose[.head]
+        // The two legs never move as one.
+        pose[.thighL] = swing(0.62) * pose[.thighL]
+        pose[.thighR] = swing(0.5) * pose[.thighR]
+        let fold = max(0, -s.y)
+        pose[.shinL] = pose[.shinL] * rx(fold * 0.5)
+        pose[.shinR] = pose[.shinR] * rx(fold * 0.7)
+        pose[.armL] = swing(0.4) * pose[.armL]
+        pose[.armR] = swing(0.4) * pose[.armR]
+    }
+
+    /// While a foot carries weight it stays where it landed; the leg does the travelling.
+    private func plantFeet(_ p: Player, _ dt: Float) {
+        let speed = length(p.vel.flat), run = p.state == .ground && speed > 1.2
+        for (k, leg, foot, toe) in [(0, Bone.thighL, Bone.footL, Bone.toeL), (1, .thighR, .footR, .toeR)] {
+            let phase = (p.gait + (k == 0 ? 0 : 0.5)).truncatingRemainder(dividingBy: 1)
+            // The ball of the foot is what grips; the ankle rolls over it. Once it lifts, it is free to travel.
+            let at = skeleton[toe]
+            let stance = run && phase > 0.015 && phase < 0.2 && at.y - p.feet.y < 0.1
+            if stance {
+                if pinned[k] == 0 { pins[k] = at + pinOff[k]; pinned[k] = 1 }
+                var d = pins[k] - at
+                d.y = 0
+                pinOff[k] = d.limited(to: 0.3)
+            } else {
+                pinned[k] = 0
+                pinOff[k] *= expf(-13 * dt)
+            }
+            if length(pinOff[k]) > 0.004 {
+                skeleton.reach(leg, skeleton[foot] + pinOff[k], pole: skeleton.rotation(.hips).act(Vec3(leg == .thighL ? 0.1 : -0.1, 0, 1)), weight: 1)
+            }
+        }
+    }
+
     private func airPose(_ p: Player, _ t: inout Target, _ dt: Float) {
         let time = p.time
         var clip: Clip?
@@ -189,6 +269,7 @@ final class Animator {
         case .wallKick: clip = Clips.wallKick
         case .vault: clip = Clips.vault
         case .airPull: clip = Clips.airPull
+        case .release: clip = Clips.release
         case .none: clip = nil
         }
         // Fast falls roll over into a head-first plunge.
@@ -324,6 +405,7 @@ final class Animator {
             settleOffset(&off[i], &offRate[i])
             pose.q[i] = (Quat.exp(off[i]) * pose.q[i]).normalized
         }
+        trail(&pose)
         settleOffset(&rootOff, &rootOffRate)
         originOff *= expf(-t.blend * dt)
         root = (Quat.exp(rootOff) * root).normalized

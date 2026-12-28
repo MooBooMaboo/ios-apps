@@ -11,10 +11,13 @@ struct ChaseCamera {
     private var focus = Vec3.zero, distance: Float = 5.5, pulled: Float = 1
     private var roll: Float = 0, idle: Float = 0, trauma: Float = 0, clock: Float = 0
     private var swayYaw: Float = 0
+    private var pullRate: Float = 0
+    private var focusVel = Vec3.zero, yawRate: Float = 0, pitchRate: Float = 0
 
     mutating func reset(_ p: Player) {
         yaw = p.facing
-        focus = p.pos
+        focus = p.pos + Vec3(0, 0.55, 0)
+        focusVel = .zero
         eye = p.pos - heading(yaw) * 6 + Vec3(0, 1.5, 0)
         look = heading(yaw)
     }
@@ -34,25 +37,35 @@ struct ChaseCamera {
 
         let flat = length(p.vel.flat), speed = length(p.vel)
         let moving = p.state == .air || p.state == .swing || p.state == .zip
+        // Each frame asks for a turn rate; the camera accelerates towards it, so it never starts or stops dead.
+        var wantYaw: Float = 0, wantPitch: Float = 0
         if idle > 0.7 {
             if moving && flat > 5 {
-                yaw += wrapAngle(travelYaw(p.vel) - yaw) * damp(2.3 * smoothstep(0.7, 1.4, idle), real)
+                wantYaw = wrapAngle(travelYaw(p.vel) - yaw) * 2.5 * smoothstep(0.7, 1.4, idle)
                 // Look down into dives, up into climbs.
                 let tilt = clamp(0.14 - p.vel.y * 0.0125, -0.3, 0.75)
-                pitch += (tilt - pitch) * damp(1.8, real)
+                wantPitch = (tilt - pitch) * 2
             } else if p.state == .wall {
-                yaw += wrapAngle(travelYaw(-p.wallNormal + unit(p.vel.flat, .zero) * 1.4) - yaw) * damp(2.2, real)
-                pitch += ((p.vel.y > 5 ? -0.28 : 0.05) - pitch) * damp(2.5, real)
+                wantYaw = wrapAngle(travelYaw(-p.wallNormal + unit(p.vel.flat, .zero) * 1.4) - yaw) * 2.3
+                wantPitch = (lerp(0.05, -0.28, smoothstep(2, 8, p.vel.y)) - pitch) * 2.6
             } else if p.state == .ground && flat > 3 && !w.inCombat {
-                yaw += wrapAngle(p.facing - yaw) * damp(1.3, real)
-                pitch += (0.14 - pitch) * damp(1.2, real)
+                wantYaw = wrapAngle(p.facing - yaw) * 1.4
+                wantPitch = (0.14 - pitch) * 1.3
             } else if w.inCombat {
-                pitch += (0.3 - pitch) * damp(1.5, real)
+                wantPitch = (0.3 - pitch) * 1.6
             }
         }
+        if manual { // the thumb always wins, at once
+            yawRate = 0
+            pitchRate = 0
+        }
+        yawRate += (wantYaw.limited(2.6) - yawRate) * damp(7, real)
+        pitchRate += (wantPitch.limited(1.4) - pitchRate) * damp(7, real)
+        yaw = wrapAngle(yaw + yawRate * real)
+        pitch = clamp(pitch + pitchRate * real, -0.9, 1.15)
 
         // Frame the fight: drift the focus towards the middle of the nearby crew.
-        var goal = p.pos + Vec3(0, 0.55, 0)
+        var goal = p.pos + p.glide + Vec3(0, 0.55, 0)
         var want = lerp(4.4, 5.9, smoothstep(8, 40, speed))
         if w.inCombat && !moving {
             var c = Vec3.zero, n: Float = 0
@@ -67,9 +80,16 @@ struct ChaseCamera {
         } else {
             swayYaw += (0 - swayYaw) * damp(4, real)
         }
-        focus += p.vel * dt * 0.93
-        let follow = lerp(focus, goal, damp(9, real))
-        focus = goal + (follow - goal).limited(to: 1.5)
+        // A critically damped spring that already knows how fast the body moves: no lag at steady speed, and a
+        // sudden change of pace shows as the hero drifting in frame rather than as a jolt.
+        let pace = p.vel * (dt / max(real, 1e-5)), n = max(1, Int((real * 120).rounded(.up))), h = real / Float(n), w0: Float = 10
+        for i in 1...n {
+            let g = goal - pace * (real - h * Float(i))
+            focusVel += ((g - focus) * (w0 * w0) + (pace - focusVel) * (2 * w0)) * h
+            focus += focusVel * h
+        }
+        let off = focus - goal, far = length(off)
+        if far > 1.2 { focus = goal + off / far * (1.2 + 0.9 * tanhf((far - 1.2) / 0.9)) } // soft leash
         distance += (want - distance) * damp(3, real)
 
         let a = yaw + swayYaw, cp = cosf(pitch), dir = Vec3(sinf(a) * cp, -sinf(pitch), cosf(a) * cp)
@@ -77,8 +97,19 @@ struct ChaseCamera {
         let pivot = focus + right * (w.inCombat ? 0.25 : 0.5) + Vec3(0, 0.25, 0)
         var clear: Float = 1
         if let h = w.city.raycast(pivot, -dir, distance + 0.4) { clear = max(0.16, (h.t - 0.35) / distance) }
-        // Snap in, ease out.
-        pulled = clear < pulled ? clear : pulled + (clear - pulled) * damp(4, real)
+        // Feelers either side start the move before a corner actually crosses the view.
+        for (x, y) in [(Float(0.35), Float(0)), (-0.35, 0), (0.18, 0.12), (-0.18, 0.12), (0, 0.25)] {
+            let d = unit(-dir + right * x + worldUp * y)
+            if let h = w.city.raycast(pivot, d, distance + 0.4) {
+                let near = max(0.16, (h.t - 0.35) / distance)
+                clear = min(clear, lerp(1, near, 0.65 - abs(x)))
+            }
+        }
+        // Quick in, slow out, both eased. Walls are drawn from the outside only, so the instant spent behind one
+        // while the camera moves in still shows the hero.
+        let rate = (clear - pulled) * (clear < pulled ? 17 : 3)
+        pullRate += (rate - pullRate) * damp(clear < pulled ? 45 : 14, real)
+        pulled = clamp(pulled + pullRate * real, 0.16, 1)
         eye = pivot - dir * distance * pulled
         eye.y = max(eye.y, w.city.floor(eye.x, eye.z) + 0.35)
 
@@ -101,6 +132,10 @@ struct ChaseCamera {
     }
 
     func view() -> Mat4 { Mat4.view(eye: eye, forward: look, up: up) }
+}
+
+private extension Float {
+    func limited(_ m: Float) -> Float { clamp(self, -m, m) }
 }
 
 /// `yaw(of:)`, which the camera's own `yaw` would shadow.
