@@ -41,7 +41,7 @@ Let go on the way up. Flips make some people queasy in VR: the menu has **Flips:
 
 The hero's own suit is teal and white with orange cord, and it is original. To wear another one, put its files in `Assets/Duskline/Resources/OtherSuit`, in the same `Models` and `Textures` folders and under the same names. The game wears that suit for as long as the folder is there. Delete the folder, and the game's own suit is back. Git ignores the folder, so a suit you keep for yourself is not pushed with the project.
 
-A suit is one Python file with its colours and patterns, such as `Tools/hero/paint_rope.py`. `Tools/hero/build_hero.py` makes the body and mask from it, `Tools/hero/build_hands.py` the gloves and the shooters, and `Tools/pack_models.py` packs the result.
+A suit is one Python file with its colours and patterns, such as `Tools/hero/paint_rope.py`. `Tools/hero/build_hero.py` makes the body and mask from it, `Tools/hero/build_hands.py` the gloves and the shooters, and `Tools/pack_models.py` packs the result. These share code with the older Godot game, so run them from a copy of the whole repository, with `duskline` next to `duskline-unity`.
 
 ## How it keeps its frame rate
 
