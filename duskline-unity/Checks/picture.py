@@ -68,7 +68,7 @@ class Drawer:
         key = t.get('file') or t['bin']
         if key in s.tex: return s.tex[key]
         if 'file' in t:
-            im = Image.open(t['file']); lin = any(q in key for q in ('_orm', '_normal', 'font', '_light', '_day', '_lamp'))
+            im = Image.open(t['file']); lin = any(q in key for q in ('_orm', '_normal', 'letters'))
             im = im.convert('RGBA'); a = np.asarray(im, 'f4')[::-1] / 255.0
             if not lin: a = a.copy(); c = a[..., :3]; a[..., :3] = np.where(c <= .04045, c / 12.92, ((c + .055) / 1.055) ** 2.4)
             x = s.ctx.texture(im.size, 4, a.astype('f2').tobytes(), dtype='f2'); x.build_mipmaps(); x.filter = (moderngl.LINEAR_MIPMAP_LINEAR, moderngl.LINEAR); x.anisotropy = 4.0

@@ -28,6 +28,7 @@ namespace DusklineChecks
             var g = new GameObject("Camera"); Cam = g.AddComponent<Camera>(); Cam.nearClipPlane = 0.05f; Cam.farClipPlane = 4500f;
             if (a[0] == "city") City_(dir, a);
             if (a[0] == "body") Body_(dir, a);
+            if (a[0] == "game") Game_(dir, a);
         }
 
         static void City_(string dir, string[] a)
@@ -113,6 +114,28 @@ namespace DusklineChecks
                     Reset(new Vector3(0, 60, 100)); sw.vel = new Vector3(0, 6, -9); Go(0.5f, null); who.flip.Start(f, sw, 60f);
                     for (int k = 0; k < 8; k++) { Shot($"flip_{f}_{k}", f == FlipKind.Left ? new Vector3(0.8f, 0.2f, 3.6f) : new Vector3(3.7f, 0.2f, 0), 1.0f, 38f); Go(0.105f, null); }
                 }
+        }
+
+        /// The whole game, played by a script: what somebody at a PC or in a headset would see.
+        static void Game_(string dir, string[] a)
+        {
+            var root = new GameObject("Duskline").transform; var inp = new Inputs(); var g = new Game(root, Cam, inp) { keep = false };
+            string which = a.Length > 2 ? a[2] : "home,swing,menu"; if (a.Length > 3) g.light.SetTime(a[3], true);
+            Cam.fieldOfView = 78f; Cam.nearClipPlane = 0.04f; Cam.farClipPlane = 4500f;
+            void Go(float sec, Action<float> each = null) { for (float t = 0; t < sec; t += 1f / 72f) { inp.mouse = Vector2.zero; Graphics.Sent.Clear(); each?.Invoke(t); g.Tick(1f / 72f); } }
+            void Shot(string name) { Frame.Dump(Path.Combine(dir, name + ".json"), Cam); }
+            Go(0.6f);
+            if (which.Contains("home"))
+            {
+                Shot("home_1"); Go(0.5f, t => inp.mouse = new Vector2(-2.6f, 0)); Shot("home_2"); Go(0.5f, t => inp.mouse = new Vector2(-2.6f, 0)); Shot("home_3"); Go(0.5f, t => inp.mouse = new Vector2(-2.4f, -1.2f)); Shot("home_4");
+            }
+            if (which.Contains("menu")) { inp.menu = true; Go(0.02f); inp.menu = false; inp.rayFrom = Cam.transform.position; inp.rayDir = Cam.transform.rotation * new Vector3(0.22f, 0.05f, 1f); Go(0.3f); Shot("menu"); inp.menu = true; Go(0.02f); inp.menu = false; }
+            if (which.Contains("swing") || which.Contains("outside"))
+            {
+                // The autopilot's hands on the mouse: look where it looks, press what it presses.
+                g.auto = true; Go(1f); if (which.Contains("outside")) g.outside = true;
+                int n = a.Length > 4 ? int.Parse(a[4]) : 8; for (int k = 0; k < n; k++) { Go(0.55f); g.hud.sheet.Show(true); g.map.sheet.Show(true); g.hud.Put(G.Len(g.player.vel), g.run, "", false, 60f, 0); g.map.Draw(U.Pos(Cam.transform.position), U.Pos(Cam.transform.forward) - G.Up * Cam.transform.forward.y, g.run, g.city); Shot((g.outside ? "out_" : "swing_") + k); }
+            }
         }
     }
 }

@@ -67,6 +67,18 @@ namespace Duskline
         /// After a teleport, forget where the feet were.
         public void Reset() { _fresh = true; _feet[0].fresh = _feet[1].fresh = true; _hang = G.Down; _hangV = Vector3.zero; _feet[0].plant = _feet[1].plant = 1f; }
 
+        /// You were turned on the spot by the stick: everything goes round with you. pivot in world space, was = the same point before the turn.
+        public void Spin(float by, Vector3 was, Vector3 pivot)
+        {
+            var r = new Basis(G.Up, by); yaw += by;
+            hips = r * hips; neck = r * neck; _was = r * _was;
+            foreach (Foot f in _feet)
+            {
+                f.at = pivot + r * (f.at - was); f.from = pivot + r * (f.from - was); f.to = pivot + r * (f.to - was);
+                f.yaw += by; f.fromYaw += by; f.toYaw += by; f.ankle = r * f.ankle; f.turn = r * f.turn;
+            }
+        }
+
         static Vector3 Side(Vector3 p, float s) => V(p.x * s, p.y, p.z);
         /// Which way a head faces, even looking straight up or down.
         public static float Facing(in Basis b)

@@ -205,6 +205,7 @@ namespace UnityEngine
         public AudioClip clip; public float volume = 1, pitch = 1, spatialBlend, minDistance, maxDistance, dopplerLevel, spread, panStereo, time; public bool loop, playOnAwake, isPlaying, mute, bypassReverbZones; public int priority; public AudioRolloffMode rolloffMode;
         public static readonly List<string> Log = new List<string>();
         public void Play() { isPlaying = true; if (clip != null) Log.Add(clip.name); }
+        public void PlayDelayed(float d) => Play();
         public void Stop() { isPlaying = false; }
         public void PlayOneShot(AudioClip c, float v = 1f) { if (c != null) Log.Add(c.name); }
     }

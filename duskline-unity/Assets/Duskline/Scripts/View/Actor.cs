@@ -23,7 +23,7 @@ namespace Duskline
         public readonly Flip flip = new Flip();
         public float stand = 1.65f;
         public float brace, sunlit = 1f, street;
-        public bool steady;                             // flips turn the body but not the view
+        public bool steady;                             // flips move your legs but leave the view upright
         Xform _place = Xform.Identity; Vector3 _mid;
 
         public Actor(Transform root)
@@ -45,7 +45,7 @@ namespace Duskline
         public void Place(Swinger sw, Vector3 head)
         {
             _mid = new Vector3(head.x, Mathf.Min(MIDDLE * stand / 1.65f, head.y * 0.72f), head.z);
-            _place = new Xform(new Basis(flip.Turn(body.yaw)), sw.pos + _mid);
+            _place = new Xform(steady ? Basis.Identity : new Basis(flip.Turn(body.yaw)), sw.pos + _mid);
             U.PutLocal(pivot, _place);
             frame.localPosition = U.Pos(_mid * -1f);
         }
