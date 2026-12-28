@@ -1,0 +1,457 @@
+From 30cffd7a31f98b749f9eb70fa173b5827fedddd8 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 11:34:16 +0000
+Subject: [PATCH 5/5] Fix downloads, the Epic login and the ban list on Quest
+
+Free space was read from the read only system partition, so every download
+was refused. The dex files were rejected when they were copied over USB,
+and the resulting Java exception closed the game. The global ban list
+stores its IDs as numbers, which could not be read.
+---
+ EpicSupport.Tests/EpicSupport.Tests.csproj    |  2 +-
+ EpicSupport.Tests/Program.cs                  | 52 +++++++++++++
+ EpicSupport/Utilities/DexInstaller.cs         | 49 ++++++++++++
+ EpicSupport/Utilities/EOSJNI.cs               | 77 ++++++++++++++-----
+ .../src/Data/Resources/ExternalResources.cs   | 18 +++--
+ LabFusion/src/Downloading/ModPathManager.cs   |  3 +-
+ LabFusion/src/Menu/MenuCreator.cs             |  2 +-
+ .../src/Network/Client/ClientPlatformID.cs    |  1 +
+ .../Client/ClientPlatformIDConverter.cs       | 58 ++++++++++++++
+ 9 files changed, 234 insertions(+), 28 deletions(-)
+ create mode 100644 EpicSupport/Utilities/DexInstaller.cs
+ create mode 100644 LabFusion/src/Network/Client/ClientPlatformIDConverter.cs
+
+diff --git a/EpicSupport.Tests/EpicSupport.Tests.csproj b/EpicSupport.Tests/EpicSupport.Tests.csproj
+index 22a33fd2..dd4697db 100644
+--- a/EpicSupport.Tests/EpicSupport.Tests.csproj
++++ b/EpicSupport.Tests/EpicSupport.Tests.csproj
+@@ -24,7 +24,7 @@
+     <Compile Include="..\LabFusion\src\Network\Messages\NetworkChannel.cs" Link="LabFusion\%(Filename)%(Extension)" />
+     <Compile Include="..\LabFusion\src\Network\RandomCodeGenerator.cs" Link="LabFusion\%(Filename)%(Extension)" />
+     <Compile Include="..\LabFusion\src\Network\Server\ServerID.cs" Link="LabFusion\%(Filename)%(Extension)" />
+-    <Compile Include="..\LabFusion\src\Network\Client\ClientPlatformID.cs" Link="LabFusion\%(Filename)%(Extension)" />
++    <Compile Include="..\LabFusion\src\Network\Client\ClientPlatformID*.cs" Link="LabFusion\%(Filename)%(Extension)" />
+     <Compile Include="..\LabFusion\src\SDK\Modules\Module.cs" Link="LabFusion\%(Filename)%(Extension)" />
+     <Compile Include="..\LabFusion\src\SDK\Modules\ModuleLogger.cs" Link="LabFusion\%(Filename)%(Extension)" />
+     <Compile Include="..\LabFusion\src\Utilities\ThreadHelper.cs" Link="LabFusion\%(Filename)%(Extension)" />
+diff --git a/EpicSupport.Tests/Program.cs b/EpicSupport.Tests/Program.cs
+index de7e8e35..839d95c8 100644
+--- a/EpicSupport.Tests/Program.cs
++++ b/EpicSupport.Tests/Program.cs
+@@ -2,6 +2,7 @@ using System.Net.Security;
+ using System.Reflection;
+ using System.Security.Cryptography;
+ using System.Security.Cryptography.X509Certificates;
++using System.Text.Json;
+ 
+ using Epic.OnlineServices;
+ 
+@@ -285,6 +286,57 @@ public static class Tests
+         Check(task.IsCompletedSuccessfully && task.Result == (mainThread, mainThread), "ran on another thread");
+     }
+ 
++    public static void Dex_files_are_copied_even_if_the_old_ones_are_read_only()
++    {
++        string root = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
++        string source = Path.Combine(root, "source");
++        string target = Path.Combine(root, "code_cache", "FusionEpic");
++
++        try
++        {
++            Directory.CreateDirectory(source);
++            File.WriteAllText(Path.Combine(source, "classes2.dex"), "two");
++            File.WriteAllText(Path.Combine(source, "classes.dex"), "one");
++            File.WriteAllText(Path.Combine(source, "notes.txt"), "ignored");
++
++            for (int launch = 0; launch < 2; launch++)
++            {
++                var copies = DexInstaller.Install(source, target);
++
++                Check(copies.Select(Path.GetFileName).SequenceEqual(new[] { "classes.dex", "classes2.dex" }), "wrong files or order");
++                Check(copies.All(copy => Path.GetDirectoryName(copy) == target), "loaded from the wrong folder");
++                Check(File.ReadAllText(copies[1]) == "two", "wrong contents");
++                Check(copies.All(copy => File.GetAttributes(copy).HasFlag(FileAttributes.ReadOnly)), "still writable");
++            }
++        }
++        finally
++        {
++            foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
++            {
++                File.SetAttributes(file, FileAttributes.Normal);
++            }
++
++            Directory.Delete(root, true);
++        }
++    }
++
++    public static void Platform_IDs_can_be_read_from_every_format()
++    {
++        var expected = new ClientPlatformID(76561198889496180);
++
++        foreach (string json in new[] { "76561198889496180", "\"76561198889496180\"", "{\"value\":\"76561198889496180\"}", "{\"other\":[1,{}],\"value\":\"76561198889496180\"}" })
++        {
++            Check(JsonSerializer.Deserialize<ClientPlatformID>(json) == expected, $"wrong ID from {json}");
++        }
++
++        Check(JsonSerializer.Serialize(expected) == "{\"value\":\"76561198889496180\"}", "other versions can't read this");
++        Check(JsonSerializer.Deserialize<ClientPlatformID>(JsonSerializer.Serialize(ClientPlatformID.Empty)) == ClientPlatformID.Empty, "empty IDs changed");
++
++        // The way the global ban list stores them
++        var platforms = JsonSerializer.Deserialize<List<Dictionary<string, ClientPlatformID>>>("[{\"platformID\":76561198889496180},{\"platformID\":1}]");
++        Check(platforms.Count == 2 && platforms[0]["platformID"] == expected, "the list was not read");
++    }
++
+     public static void Epic_is_the_default_layer()
+     {
+         var epic = new EpicGamesNetworkLayer();
+diff --git a/EpicSupport/Utilities/DexInstaller.cs b/EpicSupport/Utilities/DexInstaller.cs
+new file mode 100644
+index 00000000..87fc2723
+--- /dev/null
++++ b/EpicSupport/Utilities/DexInstaller.cs
+@@ -0,0 +1,49 @@
++namespace MarrowFusion.Epic.Utilities;
++
++/// <summary>
++/// Copies the Java part of the EOS SDK to a folder that belongs to the game.
++/// </summary>
++internal static class DexInstaller
++{
++    /// <summary>
++    /// Replaces the contents of the target folder with the .dex files from the source folder.
++    /// </summary>
++    /// <returns>The paths of the copies, in the order they should be loaded.</returns>
++    internal static string[] Install(string source, string target)
++    {
++        var files = Directory.GetFiles(source, "*.dex", SearchOption.TopDirectoryOnly);
++
++        if (files.Length <= 0)
++        {
++            throw new FileNotFoundException($"There are no .dex files in {source}!");
++        }
++
++        Array.Sort(files, StringComparer.Ordinal);
++
++        if (Directory.Exists(target))
++        {
++            Directory.Delete(target, true);
++        }
++
++        Directory.CreateDirectory(target);
++
++        var copies = new string[files.Length];
++
++        for (int i = 0; i < files.Length; i++)
++        {
++            copies[i] = Path.Combine(target, Path.GetFileName(files[i]));
++
++            // Only the contents are copied, since the permissions of the original may be too strict
++            using (var input = File.OpenRead(files[i]))
++            using (var output = new FileStream(copies[i], FileMode.CreateNew, FileAccess.Write))
++            {
++                input.CopyTo(output);
++            }
++
++            // Newer versions of Android refuse to load code that can still be changed
++            File.SetAttributes(copies[i], FileAttributes.ReadOnly);
++        }
++
++        return copies;
++    }
++}
+diff --git a/EpicSupport/Utilities/EOSJNI.cs b/EpicSupport/Utilities/EOSJNI.cs
+index 6e3fe853..18809a24 100644
+--- a/EpicSupport/Utilities/EOSJNI.cs
++++ b/EpicSupport/Utilities/EOSJNI.cs
+@@ -11,7 +11,9 @@ public static class EOSJNI
+ {
+     private static readonly BindingFlags allBindingFlags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.GetField | BindingFlags.SetField | BindingFlags.GetProperty | BindingFlags.SetProperty;
+ 
+-    public static bool IsInitialized => javaVM != IntPtr.Zero;
++    public static bool IsInitialized { get; private set; } = false;
++
++    private static bool areDexFilesLoaded = false;
+ 
+     private static IntPtr javaVM;
+ 
+@@ -50,7 +52,15 @@ public static class EOSJNI
+ 
+     public static bool TryInitialize()
+     {
+-        Initialize();
++        try
++        {
++            Initialize();
++        }
++        catch (Exception ex)
++        {
++            EpicModule.Logger.LogException("loading the Epic SDK for Android", ex);
++        }
++
+         return IsInitialized;
+     }
+ 
+@@ -66,22 +76,49 @@ public static class EOSJNI
+             return;
+         }
+ 
+-        foreach (string dexFile in Directory.GetFiles(path, "*.dex", SearchOption.TopDirectoryOnly))
++        unityPlayerClass = JNI.FindClass("com/unity3d/player/UnityPlayer");
++
++        string internalPath = $"/data/data/{GetPackageName()}";
++
++        if (!areDexFilesLoaded)
+         {
+-            InjectDex(dexFile);
++            // Android can refuse files that belong to another user, such as ones copied over USB, so the game loads its own copies
++            foreach (string dexFile in DexInstaller.Install(path, Path.Combine(internalPath, "code_cache", "FusionEpic")))
++            {
++                InjectDex(dexFile);
++            }
++
++            areDexFilesLoaded = true;
+         }
+ 
+         eosSdkClass = JNI.FindClass("com/epicgames/mobile/eossdk/EOSSDK");
+ 
+-        LoadJNI();
++        LoadJNI($"{internalPath}/libEOSSDK.so");
+         InitializeEOS();
++
++        IsInitialized = true;
+     }
+ 
+-    private static void LoadJNI()
++    // JNI.CheckExceptionAndThrow makes another call before clearing the exception, which Android responds to by closing the game
++    private static void ThrowIfFailed(string action)
++    {
++        if (!JNI.ExceptionCheck())
++        {
++            return;
++        }
++
++        // Writes the Java stack trace to logcat
++        JNI.ExceptionDescribe();
++        JNI.ExceptionClear();
++
++        throw new InvalidOperationException($"Java threw an exception while {action}. See logcat for the details.");
++    }
++
++    private static void LoadJNI(string libraryPath)
+     {
+         ResolveJavaVM();
+         InvokeNativeJNIOnLoad();
+-        LoadEOSNativeLibrary();
++        LoadEOSNativeLibrary(libraryPath);
+     }
+ 
+     private static void ResolveJavaVM()
+@@ -102,10 +139,8 @@ public static class EOSJNI
+         int result = onLoad(javaVM, IntPtr.Zero);
+     }
+ 
+-    private static void LoadEOSNativeLibrary()
++    private static string GetPackageName()
+     {
+-        unityPlayerClass = JNI.FindClass("com/unity3d/player/UnityPlayer");
+-
+         JFieldID activityField = JNI.GetStaticFieldID(unityPlayerClass, "currentActivity", "Landroid/app/Activity;");
+ 
+         JObject activity = JNI.GetStaticObjectField<JObject>(unityPlayerClass, activityField);
+@@ -115,14 +150,19 @@ public static class EOSJNI
+         JMethodID getPackageNameMethod = JNI.GetMethodID(contextClass, "getPackageName", "()Ljava/lang/String;");
+ 
+         JString packageNameObject = JNI.CallObjectMethod<JString>(activity, getPackageNameMethod);
+-        
+-        string libraryPath = $"/data/data/{packageNameObject.GetString()}/libEOSSDK.so";
+ 
++        return packageNameObject.GetString();
++    }
++
++    private static void LoadEOSNativeLibrary(string libraryPath)
++    {
+         JClass systemClass = JNI.FindClass("java/lang/System");
+ 
+         JMethodID loadMethod = JNI.GetStaticMethodID(systemClass, "load", "(Ljava/lang/String;)V");
+ 
+         JNI.CallStaticVoidMethod(systemClass, loadMethod, JNI.NewString(libraryPath));
++
++        ThrowIfFailed("loading libEOSSDK.so");
+     }
+ 
+     private static void InitializeEOS()
+@@ -134,6 +174,8 @@ public static class EOSJNI
+         JMethodID initMethod = eosSdkClass.GetStaticMethodID("init", "(Landroid/app/Activity;)V");
+ 
+         JNI.CallStaticVoidMethod(eosSdkClass, initMethod, activity);
++
++        ThrowIfFailed("initializing the Epic SDK");
+     }
+ 
+     private static void InjectDex(string dexPath)
+@@ -148,14 +190,8 @@ public static class EOSJNI
+ 
+         JObject classLoader = JNI.CallObjectMethod<JObject>(currentThread, getContextClassLoaderMethod);
+ 
+-        JClass fileClass = JNI.FindClass("java/io/File");
+-
+-        JMethodID fileConstructor = fileClass.GetMethodID("<init>", "(Ljava/lang/String;)V");
+-
+         JObject dexPathString = JNI.NewString(dexPath);
+ 
+-        JObject dexFile = JNI.NewObject<JObject>(fileClass, fileConstructor, new JValue(dexPathString));
+-
+         JClass baseDexClassLoaderClass = JNI.FindClass("dalvik/system/BaseDexClassLoader");
+ 
+         JFieldID pathListField = baseDexClassLoaderClass.GetFieldID("pathList", "Ldalvik/system/DexPathList;");
+@@ -166,8 +202,9 @@ public static class EOSJNI
+ 
+         JMethodID addDexPathMethod = dexPathListClass.GetMethodID("addDexPath", "(Ljava/lang/String;Ljava/io/File;)V");
+ 
+-        JNI.CallVoidMethod(pathList, addDexPathMethod, new JValue(dexPathString), new JValue(dexFile));
++        // The second argument is the optimized directory. It is null, since Android chooses its own and rejects ones the game doesn't own
++        JNI.CallVoidMethod(pathList, addDexPathMethod, new JValue(dexPathString), new JValue(IntPtr.Zero));
+ 
+-        JNI.CheckExceptionAndThrow();
++        ThrowIfFailed($"loading {Path.GetFileName(dexPath)}");
+     }
+ }
+\ No newline at end of file
+diff --git a/LabFusion/src/Data/Resources/ExternalResources.cs b/LabFusion/src/Data/Resources/ExternalResources.cs
+index f8b3334d..acde8ea9 100644
+--- a/LabFusion/src/Data/Resources/ExternalResources.cs
++++ b/LabFusion/src/Data/Resources/ExternalResources.cs
+@@ -51,14 +51,22 @@ public static class ExternalResources
+             return;
+         }
+ 
+-        if (Directory.Exists(persistentResourcesPath))
++        try
+         {
+-            Directory.Delete(persistentResourcesPath, true);
+-        }
++            if (Directory.Exists(persistentResourcesPath))
++            {
++                Directory.Delete(persistentResourcesPath, true);
++            }
+ 
+-        FileCopier.CopyDirectoryRecursive(contentPalletResourcesPath, persistentResourcesPath);
++            FileCopier.CopyDirectoryRecursive(contentPalletResourcesPath, persistentResourcesPath);
++        }
++        catch (Exception ex)
++        {
++            // Files that were copied to a Quest over USB can't always be replaced. This would otherwise stop the menu from being created
++            FusionLogger.LogException("updating the networking libraries", ex);
++        }
+ 
+-        IsAvailable = true;
++        IsAvailable = Directory.Exists(persistentResourcesPath);
+     }
+ 
+     /// <summary>
+diff --git a/LabFusion/src/Downloading/ModPathManager.cs b/LabFusion/src/Downloading/ModPathManager.cs
+index da672313..82339cc6 100644
+--- a/LabFusion/src/Downloading/ModPathManager.cs
++++ b/LabFusion/src/Downloading/ModPathManager.cs
+@@ -84,7 +84,8 @@ public static class ModPathManager
+     /// <returns></returns>
+     public static long GetAvailableFreeSpace()
+     {
+-        var driveName = Path.GetPathRoot(RootPath);
++        // The root is a read only system partition on Android, so the folder itself has to be checked
++        var driveName = PlatformHelper.IsAndroid ? RootPath : Path.GetPathRoot(RootPath);
+ 
+         if (string.IsNullOrWhiteSpace(driveName))
+         {
+diff --git a/LabFusion/src/Menu/MenuCreator.cs b/LabFusion/src/Menu/MenuCreator.cs
+index 7414d3de..a2313380 100644
+--- a/LabFusion/src/Menu/MenuCreator.cs
++++ b/LabFusion/src/Menu/MenuCreator.cs
+@@ -144,7 +144,7 @@ public static class MenuCreator
+                 Notifier.Send(new Notification()
+                 {
+                     Title = "Download Failed",
+-                    Message = "The Fusion Content failed to install! Make sure you are logged into mod.io in VoidG114 or BONELAB Hub!",
++                    Message = "The Fusion Content failed to install! Make sure you are logged into mod.io in VoidG114 or BONELAB Hub, and have enough free space. The log has the exact reason.",
+                     Type = NotificationType.ERROR,
+                     SaveToMenu = false,
+                     ShowPopup = true,
+diff --git a/LabFusion/src/Network/Client/ClientPlatformID.cs b/LabFusion/src/Network/Client/ClientPlatformID.cs
+index 608e6621..7dc75d2f 100644
+--- a/LabFusion/src/Network/Client/ClientPlatformID.cs
++++ b/LabFusion/src/Network/Client/ClientPlatformID.cs
+@@ -10,6 +10,7 @@ namespace LabFusion.Network;
+ /// <para>Supports serialization in a Fusion message or through System.Text.Json.</para>
+ /// </summary>
+ [Serializable]
++[JsonConverter(typeof(ClientPlatformIDConverter))]
+ public struct ClientPlatformID : IEquatable<ClientPlatformID>, INetSerializable
+ {
+     /// <summary>
+diff --git a/LabFusion/src/Network/Client/ClientPlatformIDConverter.cs b/LabFusion/src/Network/Client/ClientPlatformIDConverter.cs
+new file mode 100644
+index 00000000..b6e2b5d3
+--- /dev/null
++++ b/LabFusion/src/Network/Client/ClientPlatformIDConverter.cs
+@@ -0,0 +1,58 @@
++using System.Text.Json;
++using System.Text.Json.Serialization;
++
++namespace LabFusion.Network;
++
++/// <summary>
++/// Reads a <see cref="ClientPlatformID"/> from an object, a string, or a number.
++/// The global ban list still stores the IDs as numbers. They are always written as an object, which every version since 1.15 can read.
++/// </summary>
++public class ClientPlatformIDConverter : JsonConverter<ClientPlatformID>
++{
++    private const string ValueName = "value";
++
++    public override ClientPlatformID Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
++    {
++        switch (reader.TokenType)
++        {
++            case JsonTokenType.Number:
++                return new ClientPlatformID(reader.GetUInt64());
++            case JsonTokenType.String:
++                return new ClientPlatformID(reader.GetString());
++            case JsonTokenType.StartObject:
++                return ReadObject(ref reader);
++            default:
++                throw new JsonException($"A platform ID can't be read from {reader.TokenType}.");
++        }
++    }
++
++    private static ClientPlatformID ReadObject(ref Utf8JsonReader reader)
++    {
++        var result = ClientPlatformID.Empty;
++
++        while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
++        {
++            bool isValue = reader.ValueTextEquals(ValueName);
++
++            reader.Read();
++
++            if (isValue)
++            {
++                result = new ClientPlatformID(reader.GetString());
++            }
++            else
++            {
++                reader.Skip();
++            }
++        }
++
++        return result;
++    }
++
++    public override void Write(Utf8JsonWriter writer, ClientPlatformID value, JsonSerializerOptions options)
++    {
++        writer.WriteStartObject();
++        writer.WriteString(ValueName, value.Value);
++        writer.WriteEndObject();
++    }
++}
+-- 
+2.43.0
+
