@@ -6,7 +6,7 @@
 param(
     [Parameter(Mandatory)] [string] $BonelabDir,
     [string] $Source = (Join-Path $PSScriptRoot "BONELAB-Fusion"),
-    [string] $ModsDir = (Join-Path $env:USERPROFILE "AppData\LocalLow\Stress Level Zero\BONELAB\Mods"),
+    [string] $DataDir = (Join-Path $env:USERPROFILE "AppData\LocalLow\Stress Level Zero\BONELAB"),
     [switch] $SkipInstall
 )
 
@@ -41,10 +41,13 @@ $env:BONELAB_DIR = $BonelabDir
 
 Invoke-Checked dotnet @("run", "--project", (Join-Path $Source "EpicSupport.Tests"))
 
-# LabFusion.dll embeds EpicSupport.dll, but EpicSupport.dll also references LabFusion.dll.
-# So the module is built first, and LabFusion has to be built again afterwards to pick it up.
-Invoke-Checked dotnet @("build", (Join-Path $Source "EpicSupport\EpicSupport.csproj"), "-c", "Release")
-Copy-Item (Join-Path $Source "EpicSupport\bin\Release\net6.0\EpicSupport.dll") (Join-Path $Source "LabFusion\SupportModules\EpicSupport.dll") -Force
+# LabFusion.dll embeds the modules, but the modules also reference LabFusion.dll.
+# So they are built first, and LabFusion has to be built again afterwards to pick them up.
+# BonelabSupport has to be built too, since the one included upstream is outdated.
+foreach ($module in "EpicSupport", "BonelabSupport") {
+    Invoke-Checked dotnet @("build", (Join-Path $Source "$module\$module.csproj"), "-c", "Release")
+    Copy-Item (Join-Path $Source "$module\bin\Release\net6.0\$module.dll") (Join-Path $Source "LabFusion\SupportModules\$module.dll") -Force
+}
 Invoke-Checked dotnet @("build", (Join-Path $Source "LabFusion\LabFusion.csproj"), "-c", "Release", "--no-incremental")
 
 $output = Join-Path $Source "LabFusion\bin\Release\net6.0\LabFusion.dll"
@@ -58,13 +61,8 @@ New-Item -ItemType Directory -Force (Split-Path $installed) | Out-Null
 Copy-Item $output $installed -Force
 Write-Host "Installed $installed"
 
-# The EOS SDK is loaded from the content pallet
-$pallet = Join-Path $ModsDir "Lakatrazz.FusionContent"
-if (Test-Path $pallet) {
-    $resources = Join-Path $pallet "_Fusion\FusionResources"
-    New-Item -ItemType Directory -Force $resources | Out-Null
-    Copy-Item (Join-Path $Source "LabFusion\FusionBundles\Assets\_Fusion\FusionResources\StandaloneWindows64\*") $resources -Recurse -Force -Exclude *.meta
-    Write-Host "Installed the EOS SDK into $resources"
-} else {
-    Write-Warning "Fusion Content is not installed in $ModsDir. Install it, then run this script again."
-}
+# The EOS SDK. Fusion Content 1.4.0 or newer replaces this with its own copy.
+$resources = Join-Path $DataDir "Fusion\_Fusion\FusionResources"
+New-Item -ItemType Directory -Force $resources | Out-Null
+Copy-Item (Join-Path $Source "LabFusion\FusionBundles\Assets\_Fusion\FusionResources\StandaloneWindows64\*") $resources -Recurse -Force -Exclude *.meta
+Write-Host "Installed the EOS SDK into $resources"

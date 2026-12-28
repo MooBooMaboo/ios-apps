@@ -1,0 +1,193 @@
+From 0333f7a34470fb637e95254049349910ee70a4b6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 28 Dec 2026 02:58:34 +0000
+Subject: [PATCH 4/4] Support the Patch 6 hotfix and Fusion Content 1.3.0
+
+The hotfix removed UI_ModKit, so patching it directly made the BONELAB
+module fail to load. The patch is now skipped if the class is missing.
+
+Content 1.4.0 only added optional assets, which are now skipped when they
+are missing. The networking libraries can also be installed directly into
+Fusion's data folder, since older content doesn't include them.
+---
+ BonelabSupport/Patching/UI/UI_ModKitPatches.cs    | 15 +++++++++++++--
+ LabFusion/src/Data/Resources/ExternalResources.cs | 14 ++++++++++++++
+ LabFusion/src/Entities/Props/NetworkPropGhost.cs  |  6 ++++++
+ .../AssetWarehouse/FusionPalletReferences.cs      |  5 ++++-
+ LabFusion/src/Menu/MenuResources.cs               | 11 +++++++++++
+ .../SDK/Wearables/Built In/WristWatchManager.cs   | 11 ++++++++++-
+ LabFusion/src/SDK/Wearables/WearableInstance.cs   | 11 ++++++++++-
+ 7 files changed, 68 insertions(+), 5 deletions(-)
+
+diff --git a/BonelabSupport/Patching/UI/UI_ModKitPatches.cs b/BonelabSupport/Patching/UI/UI_ModKitPatches.cs
+index 569fab91..6db141f4 100644
+--- a/BonelabSupport/Patching/UI/UI_ModKitPatches.cs
++++ b/BonelabSupport/Patching/UI/UI_ModKitPatches.cs
+@@ -4,13 +4,24 @@ using Il2CppSLZ.Bonelab;
+ 
+ using LabFusion.Network;
+ 
++using System.Reflection;
++
+ namespace MarrowFusion.Bonelab;
+ 
+-[HarmonyPatch(typeof(UI_ModKit))]
++// The Patch 6 hotfix removed UI_ModKit, so it can't be referenced directly.
++// Otherwise, patching would throw and the whole module would fail to load.
++[HarmonyPatch]
+ public static class UI_ModKitPatches
+ {
++    private static MethodBase GetOpenURL() => typeof(BonelabGameControl).Assembly.GetType("Il2CppSLZ.Bonelab.UI_ModKit")?.GetMethod("OPENURL");
++
++    [HarmonyPrepare]
++    public static bool Prepare() => GetOpenURL() != null;
++
++    [HarmonyTargetMethod]
++    public static MethodBase TargetMethod() => GetOpenURL();
++
+     // Prevent mods from opening URLs while in a server
+     [HarmonyPrefix]
+-    [HarmonyPatch(nameof(UI_ModKit.OPENURL))]
+     public static bool OPENURLPrefix() => !NetworkManager.HasServer;
+ }
+diff --git a/LabFusion/src/Data/Resources/ExternalResources.cs b/LabFusion/src/Data/Resources/ExternalResources.cs
+index 3bac91ea..f8b3334d 100644
+--- a/LabFusion/src/Data/Resources/ExternalResources.cs
++++ b/LabFusion/src/Data/Resources/ExternalResources.cs
+@@ -1,6 +1,7 @@
+ ﻿using Il2CppSLZ.Marrow.Warehouse;
+ 
+ using LabFusion.Marrow;
++using LabFusion.Utilities;
+ 
+ namespace LabFusion.Data;
+ 
+@@ -37,6 +38,19 @@ public static class ExternalResources
+             return;
+         }
+ 
++        // Content before 1.4.0 doesn't include the resources, so they can also be installed directly into the persistent folder
++        if (!Directory.Exists(contentPalletResourcesPath))
++        {
++            IsAvailable = Directory.Exists(persistentResourcesPath);
++
++            if (!IsAvailable)
++            {
++                FusionLogger.Error($"The networking libraries are missing! Copy them to {persistentResourcesPath}");
++            }
++
++            return;
++        }
++
+         if (Directory.Exists(persistentResourcesPath))
+         {
+             Directory.Delete(persistentResourcesPath, true);
+diff --git a/LabFusion/src/Entities/Props/NetworkPropGhost.cs b/LabFusion/src/Entities/Props/NetworkPropGhost.cs
+index 35a19c4c..637b0205 100644
+--- a/LabFusion/src/Entities/Props/NetworkPropGhost.cs
++++ b/LabFusion/src/Entities/Props/NetworkPropGhost.cs
+@@ -84,6 +84,12 @@ public class NetworkPropGhost : IEntityExtender, IEntityPosableExtender, IEntity
+ 
+     private void CreateGhost()
+     {
++        // Added in content 1.4.0
++        if (!AssetWarehouseSearcher.HasCrate(FusionSpawnableReferences.EntityGhostReference.Barcode))
++        {
++            return;
++        }
++
+         var ghostSpawnable = LocalAssetSpawner.CreateSpawnable(FusionSpawnableReferences.EntityGhostReference);
+         LocalAssetSpawner.Register(ghostSpawnable);
+ 
+diff --git a/LabFusion/src/Marrow/AssetWarehouse/FusionPalletReferences.cs b/LabFusion/src/Marrow/AssetWarehouse/FusionPalletReferences.cs
+index bc378efb..1a458e39 100644
+--- a/LabFusion/src/Marrow/AssetWarehouse/FusionPalletReferences.cs
++++ b/LabFusion/src/Marrow/AssetWarehouse/FusionPalletReferences.cs
+@@ -41,7 +41,10 @@ public static class FusionPalletReferences
+     /// <summary>
+     /// The minimum required version of the FusionContent pallet. If the installed pallet is missing or has a older version than this, then Fusion will attempt to update it, or prevent the user from playing.
+     /// </summary>
+-    public static readonly Version MinimumContentVersion = new(1, 4, 0);
++    /// <remarks>
++    /// 1.4.0 only added the wrist watch, prop ghosts, and common fonts and icons. Those are skipped when they are missing, so 1.3.0 also works.
++    /// </remarks>
++    public static readonly Version MinimumContentVersion = new(1, 3, 0);
+ 
+     /// <summary>
+     /// Returns true if the Pallet for the FusionContent pallet was successfully found.
+diff --git a/LabFusion/src/Menu/MenuResources.cs b/LabFusion/src/Menu/MenuResources.cs
+index 1fbac7e5..b75b5cb0 100644
+--- a/LabFusion/src/Menu/MenuResources.cs
++++ b/LabFusion/src/Menu/MenuResources.cs
+@@ -131,6 +131,12 @@ public static class MenuResources
+ 
+         var lookup = new Dictionary<string, Texture>();
+ 
++        // Older content versions don't have every group
++        if (icons == null)
++        {
++            return lookup;
++        }
++
+         foreach (var icon in icons)
+         {
+             var iconTransform = icon.TryCast<Transform>();
+@@ -159,6 +165,11 @@ public static class MenuResources
+ 
+         var lookup = new Dictionary<string, TMP_FontAsset>();
+ 
++        if (fonts == null)
++        {
++            return lookup;
++        }
++
+         foreach (var font in fonts)
+         {
+             var fontTransform = font.TryCast<Transform>();
+diff --git a/LabFusion/src/SDK/Wearables/Built In/WristWatchManager.cs b/LabFusion/src/SDK/Wearables/Built In/WristWatchManager.cs
+index bad88c34..8e6cab1a 100644
+--- a/LabFusion/src/SDK/Wearables/Built In/WristWatchManager.cs	
++++ b/LabFusion/src/SDK/Wearables/Built In/WristWatchManager.cs	
+@@ -71,7 +71,16 @@ public static class WristWatchManager
+     /// Equips the wrist watch. This is typically handled by the presence of a UI panel, so only call this if you know what you're doing.
+     /// </summary>
+     /// <param name="equip"></param>
+-    public static void EquipWristWatch(bool equip = true) => EquippableManager.EquipEquippable(WristWatchBarcode, equip);
++    public static void EquipWristWatch(bool equip = true)
++    {
++        // Added in content 1.4.0
++        if (!AssetWarehouseSearcher.HasCrate(FusionSpawnableReferences.WristWatchReference.Barcode))
++        {
++            return;
++        }
++
++        EquippableManager.EquipEquippable(WristWatchBarcode, equip);
++    }
+ 
+     /// <summary>
+     /// Queues a <see cref="IWearableUIProvider"/> to be displayed on the watch.
+diff --git a/LabFusion/src/SDK/Wearables/WearableInstance.cs b/LabFusion/src/SDK/Wearables/WearableInstance.cs
+index 79bdfb3d..b9f1da31 100644
+--- a/LabFusion/src/SDK/Wearables/WearableInstance.cs
++++ b/LabFusion/src/SDK/Wearables/WearableInstance.cs
+@@ -245,7 +245,16 @@ public class WearableInstance
+ 
+             onSpawned?.Invoke(instance);
+         };
+-        SpawnableCrateReference.Crate.LoadAsset(onLoaded);
++
++        // The crate is missing if the installed content is too old
++        var crate = SpawnableCrateReference.Crate;
++
++        if (crate == null)
++        {
++            return;
++        }
++
++        crate.LoadAsset(onLoaded);
+     }
+ 
+     private void SpawnMainInstance()
+-- 
+2.43.0
+

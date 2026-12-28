@@ -4,7 +4,9 @@ A fork of [BONELAB Fusion](https://github.com/Lakatrazz/BONELAB-Fusion) by Lakat
 
 It is based on upstream's unreleased 1.15.0 (`b2918372`), which contains the original Epic layer by Checkerboard. This folder only holds the changes, as patches. The scripts download the rest from upstream.
 
-**Not yet tested in game.** The Epic layer compiles against Fusion's network code and its tests pass, but it has not been run on a headset or connected to Epic. The setting added to `ClientSettings.cs` and `MenuSettings.cs` has not been compiled, since that needs the game.
+**Not yet tested in game.** The whole mod compiles, its tests pass, and everything it uses exists in both Patch 6 and the Patch 6 hotfix, but it has not been run in the game or connected to Epic.
+
+To install a built `LabFusion.dll`, follow [INSTALL.md](INSTALL.md).
 
 ## Changes compared to upstream
 
@@ -19,6 +21,9 @@ It is based on upstream's unreleased 1.15.0 (`b2918372`), which contains the ori
 | Friends only servers and the friends filter did nothing on Epic | Epic friends are supported |
 | The Quest login accepted any HTTPS certificate, exposing the account token | Certificates are checked against the headset's own roots |
 | The EOS SDK was called from several threads, and never released on logout | All calls are made on the main thread, and logging out cleans up |
+| The included BonelabSupport module was outdated and used methods that no longer exist | It is rebuilt with the mod |
+| BonelabSupport patches a class that the Patch 6 hotfix removed | The patch is skipped when the class is missing |
+| Fusion Content 1.4.0 was required | 1.3.0 also works, without the gamemode watch and prop ghosts |
 
 New: Epic is the default layer on new installs, `Settings > Client > Networking` can allow direct connections (lower latency, but players can see each other's IP address; off by default), and `epic_credentials.json` can point the mod at your own Epic product.
 
@@ -34,13 +39,7 @@ PC, in PowerShell:
 
 This builds the fork, runs its tests, and installs the mod and the EOS SDK. The previous `LabFusion.dll` is kept as `LabFusion.dll.bak`.
 
-Quest uses the same `LabFusion.dll`. With LemonLoader installed:
-
-1. Copy `LabFusion.dll` into LemonLoader's `Mods` folder for BONELAB.
-2. Copy the contents of `BONELAB-Fusion/LabFusion/FusionBundles/Assets/_Fusion/FusionResources/Android` into `_Fusion/FusionResources` inside the installed `Lakatrazz.FusionContent` pallet.
-3. Log into Epic in the Fusion menu, then enter the code it shows at the given address on any device.
-
-Fusion 1.15 needs Fusion Content 1.4.0 or newer. If mod.io only has an older version, build the pallet from `LabFusion/FusionBundles` in Unity.
+Quest uses the same `LabFusion.dll`. See [INSTALL.md](INSTALL.md).
 
 To only get the source, or to run the tests on any system:
 
