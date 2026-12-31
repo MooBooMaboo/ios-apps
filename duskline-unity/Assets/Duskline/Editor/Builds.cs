@@ -19,6 +19,12 @@ namespace Duskline.Setup
             if (!Build(BuildTarget.Android, "Builds/Duskline.apk", BuildOptions.None)) EditorApplication.Exit(1);
         }
 
+        public static void WindowsFromCommandLine()
+        {
+            SetUp.Everything();
+            if (!Build(BuildTarget.StandaloneWindows64, "Builds/PC/Duskline.exe", BuildOptions.None)) EditorApplication.Exit(1);
+        }
+
         static bool Build(BuildTarget target, string to, BuildOptions options)
         {
             BuildTargetGroup group = BuildPipeline.GetBuildTargetGroup(target);

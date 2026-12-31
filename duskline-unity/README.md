@@ -21,13 +21,20 @@ If a set up step fails, the Console says which one. **Duskline > Set up again** 
 
 With Quest Link or Air Link running, and the Meta app set as the active OpenXR runtime, pressing Play in Unity shows the game in the headset without building anything.
 
+## Play it on a Windows PC
+
+**Duskline > Build for this PC** makes a Windows program at `Builds/PC`. Start `Duskline.exe`; it needs the other files beside it, so move the whole folder. It works without Unity.
+
+- **In a headset**: connect it to the PC first (Quest Link, Air Link or Virtual Desktop), then start the game. It looks for a headset once, while it starts.
+- **Without one** it opens in a window, with mouse and keyboard.
+
 ## The first time you play
 
-The game opens on a roof over the city, by a neon sign with the main menu in it: **Play**, **Tutorial**, **Fights**, **Routes**, **Settings** and **Quit**. The menu button takes you back there at any time, through **Main menu**.
+The game opens on a roof over the city, by a neon sign with the main menu in it: **Play**, **New fight**, **Tutorial**, **Fights**, **Routes**, **Settings** and **Quit**. The menu button takes you back there at any time, through **Main menu**.
 
 The first time, Play asks for your comfort settings and then starts the tutorial, on the roofs along an old harbour across the water from the city. It is fifteen short steps in four parts: get moving, fists and webs, they hit back, and the real thing. A card in front of you says what to do and with which button, and a little hero beside it makes the move until you have made it yourself. Whoever you practise on shows only the signs that step is about. Miss a jump and you are back on the last roof. You can skip a step, or leave.
 
-**Tutorial** in the main menu starts at any part. The last four parts there are extra: more moves for whoever wants them.
+**Tutorial** in the main menu starts at any part. The last five parts there are extra: more moves for whoever wants them, and "The new fight", which goes with the **Freeflow Test** in the Fights list.
 
 The game saves by itself: how far you got in the tutorial, your best times and your settings. Stop half way and Play turns into **Continue**. Once the tutorial is finished or skipped, Play goes straight to the city. `Core/Lobby.cs` is the roof, `Game.Title` the menu.
 

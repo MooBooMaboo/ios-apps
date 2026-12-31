@@ -136,7 +136,7 @@ namespace Duskline
             if (lesson.Fell(player)) { sound.Play("whirl", 0.6f); Dark(Again); }
             if (lesson.moved) Dark(Again);
             if (!lesson.Over || lesson.since < (lesson.first < Lesson.MAIN ? 14f : 9f)) return;          // long enough to see the ferry in
-            float t = lesson.time; string say = lesson.first < Lesson.MAIN ? "The light is on and the ferry is safe. Want more moves? They are in the main menu, under Tutorial." : "Now you know every move there is.";
+            float t = lesson.time; string say = lesson.first < Lesson.MAIN ? "The light is on and the ferry is safe. Want more moves? They are in the main menu, under Tutorial." : lesson.first >= Lesson.NEW ? "Now for real: Fights, Freeflow Test." : "Now you know every move there is.";
             Dark(() => { NoFight(); GoTo(0); OpenMenu("Mission complete", say, t); });
         }
 
@@ -248,12 +248,13 @@ namespace Duskline
 
         void Title()
         {
-            int routes = 0, fights = 0; foreach (Route r in Routes.All) if (Done(r)) routes++; foreach (Bout.Plan p in Bout.All) if (PlayerPrefs.GetFloat(Board(p), 0f) > 0f) fights++;
+            int routes = 0, fights = 0; foreach (Route r in Routes.All) if (Done(r)) routes++; Bout.Plan[] five = Array.FindAll(Bout.All, p => !p.Free); foreach (Bout.Plan p in five) if (PlayerPrefs.GetFloat(Board(p), 0f) > 0f) fights++;
             bool on = !_tutored && _reached > 0; Page("Main menu");
             Menu.Item play = Row(on ? "Continue" : "Play", () => { CloseMenu(); Dark(() => { if (_tutored) Home(); else Learn(_reached); }); }); play.main = true;
             if (_tutored) { play.head = "The city"; play.sub = "Swing wherever you like, and stop the crimes that show up on your map."; play.you = city.starts[0].pos; play.spots = new Vector3[0]; play.facts.Add(("Crimes stopped", _stopped.ToString(), Sheet.Ink)); } else Tour(play);
-            Menu.Item b = Row("Tutorial", OpenTutorial, "", _reached >= Lesson.MAIN ? "done" : _reached > 0 ? _reached + " of " + Lesson.MAIN : "new"); Tour(b);
-            b = Row("Fights", OpenFights, "", fights + " of " + Bout.All.Length); b.spots = Array.ConvertAll(Bout.All, p => Bout.Where(city, p)); foreach (Bout.Plan p in Bout.All) b.facts.Add((p.name, Time(PlayerPrefs.GetFloat(Board(p), 0f)), Sheet.Ink));
+            Bout.Plan test = Array.Find(Bout.All, p => p.Free); float best = PlayerPrefs.GetFloat(Board(test), 0f); Menu.Item b = Row("New fight", () => StartBout(test), "The new combat. " + test.tip + ".", best > 0f ? Sheet.Clock(best) : "new"); b.spots = new[] { Bout.Where(city, test) }; b.spot = 0; b.facts.Add(("Your best", Time(best), Sheet.Ink));
+            b = Row("Tutorial", OpenTutorial, "", _reached >= Lesson.MAIN ? "done" : _reached > 0 ? _reached + " of " + Lesson.MAIN : "new"); Tour(b);
+            b = Row("Fights", OpenFights, "", fights + " of " + five.Length); b.spots = Array.ConvertAll(five, p => Bout.Where(city, p)); foreach (Bout.Plan p in five) b.facts.Add((p.name, Time(PlayerPrefs.GetFloat(Board(p), 0f)), Sheet.Ink));
             b = Row("Routes", OpenRoutes, "", routes + " of " + Routes.All.Length); b.paths = Array.ConvertAll(Routes.All, r => r.gates); foreach (Route r in Routes.All) b.facts.Add((r.name, Time(Best(r)), Medal(r) >= 0 ? Sheet.Medal[Medal(r)] : Sheet.Ink));
             b = Row("Settings", () => Settings(), "Comfort, controls, time of day and music."); b.facts.Add(("Vignette", Vignettes[_vignette], Sheet.Ink)); b.facts.Add(("Turning", Turns[_turning], Sheet.Ink)); b.facts.Add(("Flips", Flips[_flips], Sheet.Ink)); b.facts.Add(("Swing assist", Assists[_assist], Sheet.Ink)); b.facts.Add(("Difficulty", Levels[_level], Sheet.Ink)); b.facts.Add(("Time of day", _day, Sheet.Ink));
             Menu.Item bye = Row("Quit", null, "Everything you did is saved.");                 // your hands rest about here: it takes two presses
@@ -270,10 +271,10 @@ namespace Duskline
         void OpenTutorial()
         {
             Page("Tutorial");
-            for (int k = 0; k < Lesson.Parts.Length; k++)
+            for (int n = 0, all_ = Lesson.Parts.Length; n < all_; n++)
             {
-                int from = Lesson.Parts[k], all = Lesson.End(k) - from, got = Mathf.Clamp(_reached - from, 0, all); if (got > 0 && got < all) from = _reached;
-                Menu.Item b = Row(Lesson.Path[Lesson.Parts[k]].part, () => { CloseMenu(); Dark(() => Learn(from)); }, k < Lesson.PARTS ? "" : "Extra moves. You can do without them, but they are fun.", got == all ? "done" : got > 0 ? got + " of " + all : k < Lesson.PARTS ? all.ToString() : "extra"); b.stops = Lesson.Moves(k); b.mark = got;
+                int k = n < Lesson.PARTS ? n : n == Lesson.PARTS ? all_ - 1 : n - 1; int from = Lesson.Parts[k], all = Lesson.End(k) - from, got = Mathf.Clamp(_reached - from, 0, all); if (got > 0 && got < all) from = _reached;
+                Menu.Item b = Row(Lesson.Path[Lesson.Parts[k]].part, () => { CloseMenu(); Dark(() => Learn(from)); }, k < Lesson.PARTS ? "" : Lesson.Parts[k] >= Lesson.NEW ? "The way you fight in the Freeflow Test: hit him where his hands are not." : "Extra moves. You can do without them, but they are fun.", got == all ? "done" : got > 0 ? got + " of " + all : k < Lesson.PARTS ? all.ToString() : Lesson.Parts[k] >= Lesson.NEW ? "new" : "extra"); b.stops = Lesson.Moves(k); b.mark = got;
             }
             Back(); Unfold();
         }
@@ -704,7 +705,7 @@ namespace Duskline
                 city.world.movers.Step(world, player.pos);
                 if (lesson != null) lesson.Guide(world, player); else player.careful = false;
                 input.pace = player.Holding || dt <= 0f ? 1f : world / dt; player.Step(player.Holding ? dt : world, input);          // hands move in real time, so what they hold does too
-                fight.wits = bout != null || lesson != null && lesson.Real; fight.flows = fight.wits || lesson?.Now == Skill.Pass; fight.repays = fight.wits || lesson?.Now == Skill.Back; fight.pure = true; fight.level = lesson != null ? 1 : _level; fight.kit = fight.fists = false; if (brawl) fight.Step(dt, player, input); for (int i = 0; i < 2; i++) { ctl[i].stop = brawl && !who.tilted ? fight.palm[i] - player.pos - input.hands[i].pos : Vector3.zero; ctl[i].twist = brawl && !who.tilted ? fight.twist[i] : Basis.Identity; }
+                fight.wits = bout != null || lesson != null && lesson.Real; fight.flows = fight.wits || lesson?.Now == Skill.Pass || lesson?.Now == Skill.Next; fight.repays = fight.wits || lesson?.Now == Skill.Back; fight.pure = true; fight.free = bout != null && bout.plan.Free || lesson != null && lesson.New; fight.practice = lesson?.Drill; fight.level = lesson != null ? 1 : _level; fight.kit = fight.fists = false; if (brawl) fight.Step(dt, player, input); for (int i = 0; i < 2; i++) { ctl[i].stop = brawl && !who.tilted ? fight.palm[i] - player.pos - input.hands[i].pos : Vector3.zero; ctl[i].twist = brawl && !who.tilted ? fight.twist[i] : Basis.Identity; }
                 Trouble(dt); if (bout != null) { BoutEvent e = bout.Update(dt, player.pos); if (bout.street) Justice(e); else Referee(e); }
                 if (lesson != null) School(dt);
                 if (hop && air && player.kicked == Vector3.zero && !TryFlip(Way())) _rollT = 0.6f;          // too late for a flip is just right for a roll
@@ -772,13 +773,14 @@ namespace Duskline
                     case Hit.Launch: sound.Play("whirl", 0.7f, Pan(h), 1.2f); if (fight.up != null) { sound.Play("zip", 0.7f, 0f, 0.8f); Buzz(0.8f, 260); } break;
                     case Hit.Finish: sound.Play("heavy", 1f, 0f, 0.8f); sound.Play("slam", 0.7f, 0f, 0.7f); sound.Play("slowly", 0.8f); if (p > 0.9f) sound.Play("whirl", 0.8f, 0f, 0.6f); Thump(-1, 1f); After(0.1f, () => Buzz(0.7f, 260)); break;
                     // Along the mark: a tone higher every time, so you hear how far you are.
-                    case Hit.Along: { float up = Mathf.Round(p * 5f) - 1f; sound.Play("heavy", 0.75f, Pan(h) * 0.3f, 0.95f + 0.09f * up); sound.Play("open", 0.45f, Pan(h) * 0.3f, 1.05f + 0.16f * up); Thump(h, 0.8f + 0.2f * p); Teach(b.how == Swing.Web ? Skill.Call : Skill.Follow); break; }
+                    case Hit.Along: { float up = Mathf.Round(p * 5f) - 1f; sound.Play("heavy", 0.75f, Pan(h) * 0.3f, 0.95f + 0.09f * up); sound.Play("open", 0.45f, Pan(h) * 0.3f, 1.05f + 0.16f * up); Thump(h, 0.8f + 0.2f * p); Teach(b.how == Swing.Web ? Skill.Call : Skill.Follow); Teach(b.how == Swing.Left || b.how == Swing.Right ? Skill.Round : b.how == Swing.Upper || b.how == Swing.Both ? Skill.Bent : Skill.Hands); break; }
                     case Hit.Big: sound.Play("slam", Mathf.Min(1f, 0.6f + 0.4f * p), 0f, 1.05f - 0.25f * p); sound.Play("heavy", 1f, 0f, 0.95f - 0.2f * p); Thump(-1, 1f); After(0.07f, () => Buzz(0.5f + 0.3f * p, 120 + (int)(140 * p))); break;
                     case Hit.Ending: sound.Play("heavy", 1f, 0f, 0.78f); sound.Play("slam", 0.8f, 0f, 0.8f); sound.Play("whirl", 0.7f, Pan(h) * 0.3f, 0.75f); sound.Play("slowly", 0.8f); Thump(-1, 1f); After(0.09f, () => Buzz(0.7f, 220)); Teach(Skill.Star); break;
                     // The sign is on somebody else now: a breath of air that goes his way. He has just missed you: a low bell.
                     case Hit.Next: { int s = fight.SideOf(b.foe); if (p > 0.5f) { sound.Play("open", 0.8f, 0f, 0.8f); Buzz(0.6f, 70); } else { sound.Play("whirl", 0.35f, fight.Hidden(b.foe) ? s * 0.8f : 0f, 1.7f); if (fight.Hidden(b.foe)) Buzz(s > 0 ? 1 : 0, 0.5f, 60); } break; }
-                    case Hit.Flow: sound.Play("vault", 0.5f + 0.2f * p, 0f, 1f + 0.25f * p); sound.Play("open", 0.5f, 0f, 1.2f + 0.4f * p); Teach(Skill.Pass); break;
+                    case Hit.Flow: sound.Play("vault", 0.5f + 0.2f * p, 0f, 1f + 0.25f * p); sound.Play("open", 0.5f, 0f, 1.2f + 0.4f * p); Teach(Skill.Pass); Teach(Skill.Next); break;
                     case Hit.Repay: sound.Play("heavy", 1f, 0f, 0.88f); sound.Play("slam", 0.5f, 0f, 1.1f); sound.Play("open", 0.7f, 0f, 1.5f); Thump(-1, 1f); Teach(Skill.Back); break;
+                    case Hit.Timed: sound.Play("open", 0.35f, Pan(h) * 0.3f, 1.7f + 0.3f * p); break;
                     case Hit.Off: sound.Play("grip", 0.5f, Pan(h), 0.7f); for (int k = 0; k < 2; k++) After(k * 0.09f, () => Buzz(h, 0.5f, 35)); break;          // two short ones: the other way
                     case Hit.Mix: sound.Play("open", 0.7f, 0f, 1.3f); Buzz(0.6f, 70); break;
                     case Hit.Spring: sound.Play("vault", 1f); sound.Play("whirl", 0.6f, 0f, 1.1f + 0.08f * fight.hops); Buzz(0.7f, 120); After(0.13f, () => Buzz(0.3f, 160)); break;

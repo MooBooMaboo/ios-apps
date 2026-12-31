@@ -281,6 +281,18 @@ namespace Duskline
             Light(_soft, c + d * 0.024f + to * (l * (1.9f * run - 1f)), Laid(to, d), new Vector3(l * 0.26f, 0.0001f, l * 0.26f), Hot, 1.3f * Mathf.Sin(run * Mathf.PI), 3f);
         }
         /// Off it goes to the next one: a spark flies over to him, and you look where it goes. Is he out of your sight, then yellow arrows at the edge of your eye say which way to turn.
+        void Openings(Fight fight, Vector3 eye, float now)
+        {
+            _jumps.Clear();
+            foreach (Foe f in fight.foes)
+            {
+                if (f.opening == Opening.None || f.dazed <= 0f || !fight.Shows(f, out Vector3 at, out Vector3 way, out float size)) continue; float on = Mathf.Clamp01(f.dazed);
+                if (f.opening == Opening.Spent) { Vector3 d = G.Norm(eye - at); Light(_soft, at - d * (0.32f * f.Scale), U.Rot(G.Arc(G.Up, d)), new Vector3(size, 0.0001f, size * 1.35f), Glare, on * (0.75f + 0.12f * Mathf.Sin(now * 3.5f)), 3.4f); continue; }
+                float late = fight.level == 0 ? 1f : fight.level > 1 ? 0f : G.Smooth(0.6f, 1.0f, f.opened); if (late <= 0f) continue;
+                Light(_soft, at + way * 0.012f, U.Rot(G.Arc(G.Up, way)), new Vector3(size, 0.0001f, size), Glare, 0.85f * on * late, 2.6f);
+            }
+        }
+
         void Leads(Fight fight, float dt, Vector3 eye, float now)
         {
             for (int k = _jumps.Count - 1; k >= 0; k--)
@@ -510,7 +522,7 @@ namespace Duskline
                 // About to hit you: a glint where it will come from, growing until it does.
                 if (f.mood == Mood.Wind) { float k = Mathf.Clamp01(f.t / f.can.wind); Light(_ball, f.fist, Quaternion.identity, Vector3.one * (0.022f + 0.040f * k * f.Scale), Red, 0.45f + 0.75f * k); if (f.move == Move.Shoot && !f.Flies) { bool far = f.kind == FoeKind.Spotter; Vector3 to = f.locked ? f.aim + G.Norm(f.aim - f.fist) * 3f : f.aim, run = to - f.fist; if (far && G.Dist(eye, G.OnSegment(eye, f.fist, to)) < 1f) to = f.fist + G.Norm(run) * Mathf.Max(G.Dot(eye - f.fist, G.Norm(run)) - 2.2f, 0.5f);          // on you: stops short, or it fills your view
                     Streak(f.fist, to, far ? 0.03f + 0.05f * k : 0.012f, Red, f.locked ? (Mathf.Sin(now * 70f) > 0f ? 1.6f : 0.5f) : 0.35f + 0.4f * k); } }
-                if (f.open > 0f) { float w = 0.32f + 0.04f * Mathf.Sin(now * 20f); Light(_ring, f.pos + G.Up * 0.05f, Quaternion.identity, new Vector3(w * 1.8f, 1f, w * 1.8f) * f.Scale, Mint, 1.1f); }
+                if (f.open > 0f && !fight.free) { float w = 0.32f + 0.04f * Mathf.Sin(now * 20f); Light(_ring, f.pos + G.Up * 0.05f, Quaternion.identity, new Vector3(w * 1.8f, 1f, w * 1.8f) * f.Scale, Mint, 1.1f); }
                 float away = G.Dist(f.Middle, eye); if (!marks || away < 16f || marked >= 8) continue;
                 if (marked == _marks.Count) { Transform t = Fx.Point(_root, Red); _marks.Add((t, null)); }
                 Transform mark = _marks[marked++].t; if (!mark.gameObject.activeSelf) mark.gameObject.SetActive(true); mark.localPosition = U.Pos(f.Middle + G.Up * (1.1f + away * 0.02f));
@@ -530,7 +542,7 @@ namespace Duskline
             if (fight.lamp != null) { Vector3 from = fight.lamp.At(Part.Head) + fight.lamp.Ahead * 0.15f, to = eye - G.Up * 0.35f; to += G.Norm(from - to) * 2.2f; Streak(from, to, 0.07f, Hot, 0.05f); Streak(from, to, 0.02f, Hot, 0.12f);          // stops short of you, so it does not fill your view
                  Light(_ball, from, Quaternion.identity, Vector3.one * 0.06f, Hot, 1.6f); }
             for (int i = 0; i < 2; i++) if (fight.live[i] > 0f) { Vector3 a = fight.spill[i], b = G.Lerp(a, fight.palm[i], fight.live[i]); Bolt(a, b, 0.012f, 1.8f); Light(_ball, b, Quaternion.identity, Vector3.one * (0.05f + 0.02f * (float)_r.Next()), Volt, 1.8f); }
-            Trails(fight, dt, eye); Pows(dt, eye); if (fight.pure) { Next(fight, eye); Leads(fight, dt, eye, now); Lifts(fight, eye); Sense(fight, eye, now); }
+            Trails(fight, dt, eye); Pows(dt, eye); if (fight.pure) { if (fight.free) Openings(fight, eye, now); else Next(fight, eye); Leads(fight, dt, eye, now); if (!fight.free) Lifts(fight, eye); Sense(fight, eye, now); }
             for (int k = _rush.Count - 1; k >= 0; k--) { (Vector3 a, Vector3 b, float t) s = _rush[k]; s.t += dt * 3.2f; if (s.t >= 1f) { _rush.RemoveAt(k); continue; } _rush[k] = s; Streak(s.a, s.b, 0.007f, Silk, 0.55f * (1f - s.t)); }
             if (fight.pure) foreach (Foe f in fight.foes) if (f.hot && f.mood == Mood.Air && f.body != null) { Vector3 u = f.body.Vel; float l = G.Len(u); if (l > 2.2f) for (int k = 0; k < 4; k++) { Vector3 p = f.body.p[k < 2 ? Flesh.SHO + k : Flesh.HIP + k - 2]; Streak(p - u * 0.13f, p, 0.012f, Bone, 0.5f * Mathf.Clamp01((l - 2.2f) / 2f)); } }          // whoever you sent off draws lines behind him
             if (fight.drill) foreach (Foe f in fight.foes) if (f.parry)

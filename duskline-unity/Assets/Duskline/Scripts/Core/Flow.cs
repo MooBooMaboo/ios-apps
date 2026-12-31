@@ -28,7 +28,7 @@ namespace Duskline
         {
             Foe best = null; float least = float.PositiveInfinity; Vector3 look = G.Norm(new Vector3(_look.x, 0, _look.z)); foreach (Foe f in foes)
             {
-                if (f == but || f.heavy || f.Attacking || f.mood == Mood.Stand || f.rise < 1f || f.bound > 0f || !Takes(f)) continue; Vector3 d = f.Middle - head; d.y = 0f; float a = G.Dot(G.Norm(d), look), s = G.Len(d) * 0.3f + Mathf.Acos(Mathf.Clamp(a, -1f, 1f)) * 2f;
+                if (f == but || f.heavy || f.Attacking || f.mood == Mood.Stand || f.rise < 1f || f.bound > 0f || !Takes(f)) continue; Vector3 d = f.Middle - head; d.y = 0f; float a = G.Dot(G.Norm(d), look), s = G.Len(d) * 0.3f + Mathf.Acos(Mathf.Clamp(a, -1f, 1f)) * 2f; if (free && f == _comes) s -= 3f;
                 if (a > WIDE && s < least && Sees(f, chest) && Free(f)) { least = s; best = f; }
             }
             return best;
@@ -37,7 +37,7 @@ namespace Duskline
         /// While a string is going one of the others steps up beside the one you are hitting, where you can see him: he is the next. The rest stay all around you.
         void Steps()
         {
-            _beside = null; if (beat == 0 || mark == null || !mark.Up || up != null) return; Vector3 to = mark.Middle - head; to.y = 0f; to = G.Norm(to); float most = -9f; foreach (Foe f in _line)
+            if (free) { Comes(); return; } _beside = null; if (beat == 0 || mark == null || !mark.Up || up != null) return; Vector3 to = mark.Middle - head; to.y = 0f; to = G.Norm(to); float most = -9f; foreach (Foe f in _line)
             {
                 if (f == mark || f.heavy || f.Attacking || f.bound > 0f || G.Flat(f.Middle - head) > 6f) continue; Vector3 d = f.Middle - head; d.y = 0f; float a = G.Dot(G.Norm(d), to) + (f == _besideWas ? 0.5f : 0f); if (a > most) { most = a; _beside = f; }
             }
@@ -48,18 +48,18 @@ namespace Duskline
         /// The sign jumps over to him. He waits for you, he does not hit you on your way there.
         bool Pass(Foe from)
         {
-            _to = Other(from); if (_to == null) return false; if (due == Swing.Both) due = Swing.Jab; _to.cool = Mathf.Max(_to.cool, 0.7f); tempo.Gain(3f); Tell(Hit.Next, from != null ? Front(from, true) : head + _look * 0.8f, 0f, _to); trace?.Invoke($"passes on, {G.Flat(_to.Middle - head):0.0} m"); return true;
+            _to = Other(from); if (_to == null) return false; if (free) { due = Swing.Jab; low = true; Show(_to, Opening.Belly); } if (due == Swing.Both) due = Swing.Jab; _to.cool = Mathf.Max(_to.cool, 0.7f); tempo.Gain(3f); Tell(Hit.Next, from != null ? Front(from, true) : head + _look * 0.8f, 0f, _to); trace?.Invoke($"passes on, {G.Flat(_to.Middle - head):0.0} m"); return true;
         }
 
         /// That was the end of one of them, and the string does not stop for it.
-        void GoOn(Foe f, int hand, int kept) { if (!flows || lost || up != null || Other(f) == null) return; Ask(hand); beat = kept; _string = WAITS; Pass(f); }
+        void GoOn(Foe f, int hand, int kept) { if (!flows || lost || up != null || Other(f) == null) return; if (free) { beat = kept; _string = WAITS; Pass(f); return; } Ask(hand); beat = kept; _string = WAITS; Pass(f); }
 
         /// He hit nothing but air. For a moment he is all yours.
         void Missed(Foe f)
         {
             if (!repays || !pure || lost || f == null || up != null || f.Flies || !f.Up || f.beaten || f.act != null || G.Flat(f.Middle - head) > LUNGE - 0.5f || Mathf.Abs(f.pos.y - _posWas.y) > 1f || !Free(f)) return;
             _owes = _to = f; _owesAt = _clock; f.open = Mathf.Max(f.open, OPEN); f.struck = Mathf.Max(f.struck, 1.2f); f.cool = Mathf.Max(f.cool, 1.4f); _gap = Mathf.Max(_gap, 0.5f); _auto = Mathf.Max(_auto, 0.45f);
-            if (due == Swing.Any || due == Swing.Web || f.heavy) { if (due == Swing.Any) beat = 0; _tune = ""; _note = 0; _blown = null; due = Swing.Jab; low = f.heavy; _fresh = true; }
+            if (free) { due = Swing.Both; low = false; Show(f, Opening.Wide); } else if (due == Swing.Any || due == Swing.Web || f.heavy) { if (due == Swing.Any) beat = 0; _tune = ""; _note = 0; _blown = null; due = Swing.Jab; low = f.heavy; _fresh = true; }
             ask = 0f; _miss = 0; _string = WAITS; Tell(Hit.Next, head + _look * 0.8f, 1f, f); trace?.Invoke($"missed you: {f.kind}");
         }
         /// Paid back in time? He is so close by then that any punch will do.

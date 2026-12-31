@@ -40,14 +40,14 @@ namespace Duskline
         /// One more in a row. Every hit stops them for a blink, so you feel it land.
         internal void Count(float k) { combo++; _comboT = 2.6f; tempo.Gain(3f + 4f * k); _stop = 0.045f + 0.065f * k; }
 
-        public Foe Add(FoeKind k, Vector3 at, float yaw = 0f) { var f = new Foe(k, _n++, at, yaw) { cool = Roll(0.2f, 1.2f) }; foes.Add(f); if (!f.Flies) _men = true; return f; }
+        public Foe Add(FoeKind k, Vector3 at, float yaw = 0f) { var f = new Foe(k, _n++, at, yaw, free && k == FoeKind.Runner ? TOUGH : 0f) { cool = Roll(0.2f, 1.2f) }; foes.Add(f); if (!f.Flies) _men = true; return f; }
         bool _men;          // somebody came with the drones: when the last of them is out, so are they
         public Thing Put(Vector3 at, float size, bool heavy, int look) { var t = new Thing { pos = at, was = at, radius = size, tall = size * 2f, heavy = heavy, look = look, ground = true }; things.Add(t); return t; }
 
         public void Clear()
         { sly = hurls = _men = false; tune = null;
             webs = WEBS; pins = true; splats.Clear();
-            ClearCombo(); tunes.Clear(); _shown = null; ClearAnswers(); ClearAir(); grip[0] = grip[1] = null; hold[0] = hold[1] = null; _strike = _leap = up = locked = null; _drop = false; pellets.Clear(); combo = 0; pace = 1f; _stop = 0f; tempo.Off();
+            ClearCombo(); ClearOpenings(); tunes.Clear(); _shown = null; ClearAnswers(); ClearAir(); grip[0] = grip[1] = null; hold[0] = hold[1] = null; _strike = _leap = up = locked = null; _drop = false; pellets.Clear(); combo = 0; pace = 1f; _stop = 0f; tempo.Off();
             foes.Clear(); things.Clear(); bolts.Clear(); shocks.Clear(); threat = null; focus = FOCUS; slow = _slowRest = _safe = _gap = _calm = 0f; lost = _met = near = false; _wayTo = null;
             for (int i = 0; i < 2; i++) { lines[i].Release(); on[i] = pick[i] = null; _mine[i] = false; }
         }
@@ -218,7 +218,7 @@ namespace Duskline
             if (flows) Steps();
         }
         /// How many may go for you together.
-        int Most => wits && level > 0 ? Left > (level == 2 ? 2 : 3) ? 3 : AT_ONCE : pure && Left > 4 && combo == 0 ? 3 : AT_ONCE;
+        int Most => free ? beat > 3 ? 1 : AT_ONCE : wits && level > 0 ? Left > (level == 2 ? 2 : 3) ? 3 : AT_ONCE : pure && Left > 4 && combo == 0 ? 3 : AT_ONCE;
 
         // --- how hard a real fight is. A lesson stays as gentle as it was ---
         /// How fast your health comes back, and how many seconds after a hit it starts to.
@@ -233,7 +233,7 @@ namespace Duskline
         {
             if (f.cool > 0f || f.jam > 0f || !f.Free || _gap > 0f || lost || Stares || up != null && hops < THROWS || f == drags || f.grabbed > 0f || f.rise < 1f || f.stun > 0f || (f == mark && f.struck > 0f && !(wits && f.heavy))) return false;          // the big one hits back while you hit him: get out of the way first, then go on
             int busy = 0; foreach (Foe e in foes) if (e.Attacking) busy++;
-            if (busy >= Most) return false;
+            if (busy >= Most || free && Hidden(f) && foes.Exists(e => e.Attacking && (e.unseen || Hidden(e)))) return false;
             if (Throws(f)) return far > 1.5f && far < 16f && Sees(f, chest);
             if (pure) return Charges(f, far) || (Shoots(f) ? G.Dist(f.Middle, chest) < w.far * 1.35f && Sees(f, chest) : far <= w.far + 0.1f && Mathf.Abs(f.pos.y - _posWas.y) < 1f);          // from any side
             if ((wits || sly) && !Shoots(f) && !f.heavy && !Blade(f) && !Guarded(f, head)) return f != mark && Hidden(f) && far <= w.far + 0.1f && Mathf.Abs(f.pos.y - _posWas.y) < 1f;          // from the side, never from the front while you are at it. A blade does: nobody turns that round, so you had better see it. And whoever your fists do nothing to: otherwise they would only stand there
@@ -246,7 +246,7 @@ namespace Duskline
 
         void Begin(Foe f)
         {
-            f.Turn(Mood.Wind); f.unseen = pure ? Hidden(f) : (wits || sly) && !Throws(f) && Hidden(f) && !Shoots(f) && !f.heavy && !Blade(f); if (f.unseen) { f.t = pure ? -0.35f : -0.5f; if (!pure) _auto = 0.5f; } f.stood = _own; f.locked = f.landed = false;          // you get longer for whoever you cannot see
+            f.Turn(Mood.Wind); f.unseen = pure ? Hidden(f) : (wits || sly) && !Throws(f) && Hidden(f) && !Shoots(f) && !f.heavy && !Blade(f); if (f.unseen) { f.t = pure ? -0.35f : -0.5f; if (!pure) _auto = 0.5f; } f.stood = _own; f.locked = f.landed = false; if (free) f.opening = Opening.None;          // you get longer for whoever you cannot see
             f.side = _r.Next() < 0.5 ? 0 : 1; _gap = pure ? Pause : _r.Next() < (wits ? 0.15 : 0.28) ? 0.12f : mark != null ? (wits ? Mathf.Max(1.6f, 3f - 0.25f * foes.Count) : 1.3f) : wits ? 0.4f : 0.55f;          // now and then two of them come at the same time
             f.move = Shoots(f) ? Move.Shoot : Throws(f) ? Move.Toss : Blade(f) ? _r.Next() < 0.35 ? Move.Straight : Move.Slash : pure && Baton(f) && _r.Next() < 0.75 ? Move.Slash : f.kind == FoeKind.Shield && f.gear ? Move.Bash : f.kind == FoeKind.Loader ? (_r.Next() < 0.5 ? Move.Slash : Move.Slam) : Move.Straight;
             if (f.move == Move.Straight && (Blade(f) || Baton(f))) f.side = 1; if (f.move == Move.Toss) { f.side = 1; f.quick = 1f; f.late = 0f; f.chain = 0; PickUp(f); } else Plan(f, G.Flat(head - f.pos)); f.aim = Target(f); Tell(Hit.Warn, f.At(Part.Gear), f.move == Move.Charge ? 1.5f : 1f, f);
@@ -339,12 +339,14 @@ namespace Duskline
             }
             float l = G.Len(want); if (l < 0.12f || f.still && far < 5f) return;
             float pace = !(pure && !f.go) && !(flows && f == _beside) && !Perched && !Shoots(f) && tied == null && far < 2.6f && G.Dot(want, dir) < 0f ? (far < 1.4f ? 0.12f : 0.5f) : w.pace * Hurries(f, far);                  // step up to somebody and they stand their ground. Not whoever is next: he is on his way round to where you can see him
+            if (free) pace = Shuffles(f, far, pace);
             float go = Mathf.Min(pace, l * 3f) * (1f - 0.55f * f.Web); if (pure) go = f.stride = Mathf.Min(go, f.stride + 9f * dt); Head(f, want / l, go * dt, l, dt);          // nobody is at a run in one step
         }
 
         void Wind(Foe f, float dt, Trait w, Vector3 dir, float far)
         {
             float lockAt = f.move == Move.Charge ? w.wind - 0.22f : Flings(f) ? w.wind - (f.kind == FoeKind.Spotter ? 0.35f : 0.25f) : LOCK;
+            if (free && !f.locked && f.t >= lockAt && Early(f, w.wind - f.t)) f.t = lockAt - 0.001f;
             if (!f.locked) { f.aim = Target(f); if (f.t >= lockAt) { f.locked = true; if (f.move == Move.Shoot) Tell(Hit.Aimed, f.At(Part.Gear), 1f, f); } }
             Face(f, f.aim, dt, 10f);
             if (f.move == Move.Shoot)
@@ -363,7 +365,7 @@ namespace Duskline
                 Carry(f, back, 9f + 6f * coil, dt);
             }
             if (help && f.t >= w.wind - 0.10f && _slowRest <= 0f && G.Dist(f.Middle, head) < 40f) { slow = 0.5f; _slowRest = 4f; Tell(Hit.Slow, f.fist, 1f, f); }
-            if (f.t < w.wind) return;
+            if (f.t < w.wind) return; _blewAt = _clock;
             f.from = f.off; f.way = G.Norm(new Vector3(f.aim.x - f.pos.x, 0, f.aim.z - f.pos.z)); f.Turn(Mood.Strike); f.fistWas = f.fist; f.trying = Real(f) && !Flings(f);
             if (f.move == Move.Toss) { Hurl(f); return; }
             if (f.move != Move.Shoot) { Tell(Hit.Swing, f.fist, 0.6f, f); return; }
@@ -573,16 +575,16 @@ namespace Duskline
             {
                 Flesh b = f.body; if (b == null) continue; if (f.act != null) { Acts(f, b); continue; } if (f.comes > 0f) Arrive(f, b, dt); if (f == up) { b.tied = b.roped = false; b.light = 0.3f; f.stance.Aim(f, dt, b.goal); b.Step(dt, world, true, 5f, 0f); f.velWas = b.Vel; continue; }
                 for (int i = 0; i < 2; i++) b.near[i] = _seen[i] && grip[i] != f && G.Dist(_hands[i], b.Middle) < 0.75f * f.Scale;
-                b.tied = b.roped = f.bound > 0f; b.busy = Real(f) && f.Attacking;
+                b.tied = b.roped = f.bound > 0f; b.busy = Real(f) && f.Attacking; b.posed = f.opening != Opening.None;
                 if (f.Up)
                 {
-                    f.rise = Mathf.Min(1f, f.rise + dt / 1.1f); f.stance.Aim(f, dt, b.goal); if (f.rise < 1f) b.Lead(f.pos, G.Smooth(f.rose, 1f, f.rise)); if (f.grabbed > 0f && !f.heavy && f.bound <= 0f && f.stun <= 0f && (grip[0] == f || grip[1] == f)) Wriggle(f, b); b.Step(dt, world, true, f.heavy ? 3f : f.grabbed > 0f ? 0.4f : 2.6f, 0f, _stop > 0f); f.velWas = b.Vel;
+                    f.rise = Mathf.Min(1f, f.rise + dt / (free ? GETS_UP : 1.1f)); f.stance.Aim(f, dt, b.goal); if (f.rise < 1f) b.Lead(f.pos, G.Smooth(f.rose, 1f, f.rise)); if (f.grabbed > 0f && !f.heavy && f.bound <= 0f && f.stun <= 0f && (grip[0] == f || grip[1] == f)) Wriggle(f, b); b.Step(dt, world, true, f.heavy ? 3f : f.grabbed > 0f ? 0.4f : f.opening != Opening.None ? RECOVERS : 2.6f, 0f, _stop > 0f); f.velWas = b.Vel;
                     // Balance. The body leads and the feet step after it, as fast as feet go. Further out than that, or on its way there, and he falls.
                     Vector3 off = b.Middle - b.Goal; off.y = 0f; b.pushed *= Mathf.Exp(-6f * dt); Vector3 lean = off + new Vector3(b.pushed.x, 0, b.pushed.z) * AHEAD;          // a step, a stop or a blow of his own never throws him, only what somebody else does
                     if (G.Len(off) > 0.05f && f.bound <= 0f && f.rise >= 1f) Walk(f, G.Limit(off * (1f - Mathf.Exp(-7f * dt)), STEP * dt));
-                    float least = f.heavy ? 0.60f : LEAN * f.Scale * (0.75f + 0.25f * Mathf.Clamp01(f.health / f.can.health)); bool pulled = false;
+                    float least = f.heavy ? 0.60f : LEAN * f.Scale * (0.75f + 0.25f * Mathf.Clamp01(f.health / f.can.health)); if (free && f.struck > 0f) least += FIRMER; bool pulled = false;
                     for (int i = 0; i < 2; i++) if (b.held[i] >= 0 && !f.heavy) pulled |= G.Dist(b.hand[i], b.goal[b.held[i]]) > 0.42f;
-                    if (f.rise >= 1f && (G.Len(lean) > least && f.bound <= 0f || pulled)) { trace?.Invoke($"falls: {(pulled ? "pulled over" : "off balance")}, weight {G.Len(off):0.00} m out, {G.Len(lean):0.00} of {least:0.00} with its speed, {f.mood} for {f.t:0.00} s"); Topple(f, Vector3.zero); }
+                    if (f.rise >= 1f && (G.Len(lean) > least && f.bound <= 0f || pulled)) if (free && !pulled && !f.beaten && Brink(f, lean)) Teeter(b, lean); else { trace?.Invoke($"falls: {(pulled ? "pulled over" : "off balance")}, weight {G.Len(off):0.00} m out, {G.Len(lean):0.00} of {least:0.00} with its speed, {f.mood} for {f.t:0.00} s"); Topple(f, Vector3.zero); }
                     continue;
                 }
                 b.light = f.pinned > 0f ? 0.2f : 1f;
@@ -706,7 +708,7 @@ namespace Duskline
                         {
                             Vector3 d = q - f.body.p[Flesh.FIST]; float deep = G.Dot(d, f.Ahead); if (Mathf.Abs(G.Dot(d, f.Side)) < 0.33f && Mathf.Abs(d.y) < 0.52f && deep < 0.09f + KNUCKLE && deep > -0.10f) { q += f.Ahead * (0.09f + KNUCKLE - deep); hit = true; }
                         }
-                        int spare = Real(f) && f.mood == Mood.Strike ? Arm(f) : -1; hit |= f.body.Meet(ref q, Mathf.Max(KNUCKLE, len > 0f ? 0f : thick), head, trunk, spare); for (int z = 1; z <= 3 && len > 0f; z++) { Vector3 w = q + axis * (len * z / 3f), w0 = w; if (f.body.Meet(ref w, thick, head, trunk, spare)) { q += w - w0; hit = true; } }          // and what sticks out of it
+                        int spare = Real(f) && f.mood == Mood.Strike ? Arm(f) : f.opening != Opening.None && _hitT[i] < CLEARS ? 2 : -1; hit |= f.body.Meet(ref q, Mathf.Max(KNUCKLE, len > 0f ? 0f : thick), head, trunk, spare); for (int z = 1; z <= 3 && len > 0f; z++) { Vector3 w = q + axis * (len * z / 3f), w0 = w; if (f.body.Meet(ref w, thick, head, trunk, spare)) { q += w - w0; hit = true; } }          // and what sticks out of it
                     }
                     if (hit) { met = true; break; }
                 }
@@ -837,7 +839,7 @@ namespace Duskline
             if (_leap == null) return; Foe f = _leap; _leapT -= dt; _leapK = Mathf.Max(_leapK, Mathf.Clamp01((G.Len(c.hands[_leapHand].vel) - 1.5f) / 4.5f)); float far = G.Flat(f.Middle - head);
             if (f.mood == Mood.Out || !f.Up || _leapT <= 0f || p.dash <= 0f && far > f.radius + 1.0f) { _leap = null; return; }
             if (far > f.radius + Berth + 0.28f && p.dash > 0f) { Vector3 on = f.pos - head; on.y = 0f; on = f.pos - G.Norm(on) * (f.radius + Berth); p.dashTo = new Vector3(on.x - c.head.x, p.dashTo.y, on.z - c.head.z); return; }          // wherever they have got to by now
-            _leap = null; Part q = _leapUp || p.pos.y + c.hands[_leapHand].pos.y > f.body.p[Flesh.HEAD].y - 0.26f ? Part.Head : Part.Body; Vector3 to = f.body.p[Flesh.HEAD]; if (q == Part.Body) to = f.body.Middle + G.Up * 0.12f; Vector3 dir = to - head; dir.y = 0f; dir = G.Norm(dir);
+            _leap = null; Part q = _leapUp || Goes(_leapHand, f, p.pos + c.hands[_leapHand].pos) > f.body.p[Flesh.HEAD].y - 0.26f ? Part.Head : Part.Body; Vector3 to = f.body.p[Flesh.HEAD]; if (q == Part.Body) to = f.body.Middle + G.Up * 0.12f; Vector3 dir = to - head; dir.y = 0f; dir = G.Norm(dir);
             _rest[_leapHand] = 0.30f; Vector3 way = _leapUp ? G.Norm(dir * 0.3f + G.Up) : G.Norm(dir + G.Up * 0.05f); _way[_leapHand] = way;
             if (Bounce(_leapHand, f, head, dir, 0.8f)) return;
             Smack(_leapHand, f, q, to - dir * 0.1f, way, Mathf.Max(_leapK, 0.45f), p, _leapHow, _in);

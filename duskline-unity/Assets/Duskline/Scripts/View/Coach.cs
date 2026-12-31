@@ -17,7 +17,7 @@ namespace Duskline
             [Skill.Trick] = "uu^ rro rro rr", [Skill.Run] = "br/ rb/ br! rb! br! rb!", [Skill.Tie] = "rf rF rF rF rr", [Skill.Perch] = "uu^ ssv ssv ssv", [Skill.Reel] = "rw rW rW^ rW^ rW^", [Skill.Glide] = "uu^ ss^ ss^ ss^",
             [Skill.Haul] = "br| rW| rB| Wr| Br|", [Skill.Flow] = "uu^ sso sso ss^", [Skill.Lock] = "br/ rb/ gg go go gg", [Skill.Kick] = "br/ rb/ ss^ ss^ gg", [Skill.Throw] = "rf rF rB rS rs gg", [Skill.Follow] = "gg go gg gh gx gg oo oo",
             [Skill.Star] = "gg gh gx gg go go", [Skill.Call] = "rf rF rF rr gg go", [Skill.Rise] = "gg gdv gu dd^ go^ og^", [Skill.Dodge] = "gg gg> gg gg< gg ggv", [Skill.Side] = "gg gs gs gg sg sg", [Skill.Wrap] = "rf rf rF rf rF rf rr",
-            [Skill.Arms] = "rf rF rB rB rT rf rr", [Skill.Back] = "gg gg> gg> gh go gg", [Skill.Pass] = "gg go br/ og br/ go gg",
+            [Skill.Arms] = "rf rF rB rB rT rf rr", [Skill.Back] = "gg gg> gg> gh go gg", [Skill.Pass] = "gg go br/ og br/ go gg", [Skill.Hands] = "gg go gg fg gg go", [Skill.Round] = "gg gh gx gg hg xg", [Skill.Bent] = "gg gdv gu gg zz oo", [Skill.Next] = "gg gh gx gg br/ og",
         };
 
         public const string HANDS = "rgohxeudtwflbskcz", BODY = "v^<>/|!o"; const string FISTS = "gohxudzb";

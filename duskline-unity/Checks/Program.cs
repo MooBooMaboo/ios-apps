@@ -486,6 +486,9 @@ if (all || what.Contains("giant")) DusklineChecks.Rhythm.Giant((ok, what_, more)
         if (all || what.Contains("crimes")) DusklineChecks.Street.Run((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("wits")) DusklineChecks.Witty.Run((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("mash")) DusklineChecks.Fights.Mash((ok, what_, more) => Ok(ok, what_, more));
+        if (all || what.Contains("openings") && !what.Contains("fights")) DusklineChecks.Opened.Run((ok, what_, more) => Ok(ok, what_, more));
+        if (all || what.Contains("reactions")) DusklineChecks.Opened.Reactions((ok, what_, more) => Ok(ok, what_, more));
+        if (all || what.Contains("openings") && what.Contains("fights")) DusklineChecks.Opened.Fights((ok, what_, more) => Ok(ok, what_, more), float.Parse(what.FirstOrDefault(a => a.StartsWith("hz"))?.Substring(2) ?? "72"), int.Parse(what.FirstOrDefault(a => a.StartsWith("part"))?.Substring(4) ?? "1") * 2 - 1, int.Parse(what.FirstOrDefault(a => a.StartsWith("part"))?.Substring(4) ?? "4") * 2);
         bool bouts = all || what.Contains("bouts"); if (bouts || what.Contains("sites") || Bout.All.Any(p => what.Contains(p.id))) DusklineChecks.Bouting.Run((ok, what_, more) => Ok(ok, what_, more), q => bouts || what.Contains(q));
         for (int i = 0; i < 3; i++) if (all || what.Contains("routes") || what.Contains(i.ToString())) Fly(city, i, what.Contains("-v"));
         Console.WriteLine($"failed: {failed}");

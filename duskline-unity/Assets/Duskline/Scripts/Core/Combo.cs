@@ -110,9 +110,9 @@ namespace Duskline
 
         void Lapse(float dt)
         {
-            Calm(dt); foreach (Foe e in foes) e.dazed = Mathf.MoveTowards(e.dazed, e == mark && e.stun <= 0f && e.Up && !e.Attacking && !e.parry ? 1f : 0f, dt * 5f);
+            Calm(dt); if (!free) foreach (Foe e in foes) e.dazed = Mathf.MoveTowards(e.dazed, e == mark && e.stun <= 0f && e.Up && !e.Attacking && !e.parry ? 1f : 0f, dt * 5f);
             ask += dt; off += dt; _string -= dt; if (_to != null) { if (!foes.Contains(_to)) _to = null; else if (foes.Exists(e => e.act != null)) _string = Mathf.Max(_string, 1.6f); }          // you may watch how he goes first
-            if (pure && _string <= 0f && up == null) Lost(); Chain();
+            if (pure && _string <= 0f && up == null) Lost(); if (free) Openings(dt); else Chain();
             // nobody left to fly them
             if (pure && _men && !foes.Exists(e => !e.Flies && e.mood != Mood.Out)) foreach (Foe e in foes) if (e.Flies && e.mood != Mood.Out && !e.beaten) { e.beaten = true; e.home = -999f; Launch(e, e.vel * 0.4f); }
             if (due == Swing.Web && !Webbable(_blown)) Ask(_lastHand); if (mark != null && (_string <= 0f || mark.mood == Mood.Out || !foes.Contains(mark))) Take(null);
@@ -157,9 +157,9 @@ namespace Duskline
 
         /// The mark somebody shows. The star is his own, whatever the string asks for.
         public Swing next { get { Foe f = Cue; return f == null ? due : Wants(f); } }
-        Swing Wants(Foe f) => f == Bag ? Swing.Jab : due == Swing.Web && f == _blown && (f.mood != Mood.Reel || Wraps) ? Swing.Web : Spent(f) ? Swing.Last : due;
+        Swing Wants(Foe f) => f == Bag ? Swing.Jab : free ? Spent(f) ? Swing.Last : Asks(f.opening) : due == Swing.Web && f == _blown && (f.mood != Mood.Reel || Wraps) ? Swing.Web : Spent(f) ? Swing.Last : due;
         static float Nearly(Foe f) => f.heavy ? 55f : READY;
-        bool Spent(Foe f) => pure && f.health < Nearly(f) && !f.Flies && (f != mark && f != up || due == Swing.Any || _fresh || _over > 1);          // in the middle of a string it goes on to its end first, two more at most
+        bool Spent(Foe f) => pure && f.health < Nearly(f) && !f.Flies && (free || f != mark && f != up || due == Swing.Any || _fresh || _over > 1);          // in the middle of a string it goes on to its end first, two more at most
         bool _fresh; int _over;          // fresh: a new string that nothing has been done with yet. over: marks he has had since he was nearly done
         /// The last of them all. He goes down with a bang or not at all.
         bool Lone(Foe f) { if (!pure || !final || f.Flies) return false; foreach (Foe e in foes) if (e != f && !e.Flies && (e.mood != Mood.Out || e.act != null) && !e.beaten) return false; return true; }          // whoever is beaten and still in the air does not count
@@ -180,7 +180,7 @@ namespace Duskline
         string Deal(int air) { if (tune != null && air == 0) return tune; if (air == 0 && flows && Left > 1 && _r.Next() < OFTEN) air = 3; List<string> b = _bag[air]; if (b.Count == 0) b.AddRange(air == 1 ? Above : air == 2 ? Giant : air == 3 ? Passes : Tunes); int k = (int)(_r.Next() * b.Count) % b.Count; if (b[k] == _tune) k = (k + 1) % b.Count; string t = b[k]; b.RemoveAt(k); return t; }
         void Ask(int hand)
         {
-            ask = 0f; _miss = 0; _lastHand = hand; if (_note >= _tune.Length) { if (_tune != "") tunes.Add(_tune); if (up != null && _tune != "") { due = Swing.Last; low = false; return; } _tune = Deal(up != null ? 1 : mark != null && mark.heavy ? 2 : 0); _note = 0; _fresh = true; } else _fresh = false;
+            if (free) { _lastHand = hand; return; } ask = 0f; _miss = 0; _lastHand = hand; if (_note >= _tune.Length) { if (_tune != "") tunes.Add(_tune); if (up != null && _tune != "") { due = Swing.Last; low = false; return; } _tune = Deal(up != null ? 1 : mark != null && mark.heavy ? 2 : 0); _note = 0; _fresh = true; } else _fresh = false;
             _to = null; bool pass = _tune[_note] == '+'; if (pass) _note++; pass |= _due; char c = _tune[_note++]; low = char.IsLower(c); c = char.ToUpperInvariant(c); _webs = c; if (c == 'T' || c == 'F') _blown = up ?? mark; if (up != null && c == 'W') { _blown = up; _blownAt = _clock; } due = c == 'H' ? hand == 0 ? Swing.Left : Swing.Right : c == 'U' ? Swing.Upper : c == 'B' ? Swing.Both : c == 'W' || c == 'T' || c == 'F' ? Swing.Web : Swing.Jab; if (due == Swing.Web && !Webbable(_blown)) Ask(hand); _due = pass && flows && up == null && !Pass(mark);
         }
         char _webs = 'W'; public readonly HashSet<string> tunes = new HashSet<string>();          // what the web of the moment does; the strings you have got to the end of in this fight
@@ -217,7 +217,7 @@ namespace Duskline
         /// A punch, in the rhythm of the fight. Along the mark it does more and the next one shows. Any other does a quarter, the mark waits, and the star does not come from it.
         void Beat(int i, Foe f, Part where, Vector3 at, Vector3 way, Swinger p, Swing how)
         {
-            if (f.parry) { Turned(f, i, way, true, p); return; }          // you got there first
+            if (free) { FreeHit(i, f, where, at, way, p, how); return; } if (f.parry) { Turned(f, i, way, true, p); return; }          // you got there first
             bool air = f == up, passed = f == To; Swing want = Spent(f) ? Swing.Last : !air && (due == Swing.Web || !passed && To != null) ? Swing.Any : due; bool on = (f.Up || air) && !f.Flies && !f.beaten && (f.bound <= 0f || f.tied || want == Swing.Last) && (want == Swing.Any || due == Swing.Any || ask > SOON) && (Repaid(f) || Fits(i, way, f, how, want)); if (f.Up && !f.beaten) Take(f); if (f.Up || air) _string = WAITS;
             trace?.Invoke($"beat {beat}: wants {want}, went {how}, hand {i}, {(on ? "right" : "other")}, {_peak[i]:0.0} m/s, {ask:0.00} s"); if (on && passed && _owes != f) { passes++; tempo.Gain(5f); Tell(Hit.Flow, at, Mathf.Min(1f, passes / 5f), f, i, way); } bool paid = on && Repaid(f); if (paid) Repay(i, f, at, way); if (on && want == Swing.Last) { Ending(i, f, at, way, p, how); return; }
             bool first = want == Swing.Any, other = !on && Cue == f && ask > SOON; if (!air) Struck(i, f, where, at, way, p, _peak[i], 1f, (other && want != Swing.Both ? OFF : on && !first ? f.heavy ? GIANT : ON : 1f) * (f.tied ? 1.25f : 1f) * (paid ? REPAY : 1f) * Hard, f.mood != Mood.Down || Lone(f)); if (other && !air && f.health < Nearly(f)) f.health = Nearly(f); if (!air && f.Up && !f.heavy && !f.Flies && !f.beaten && (f.bound <= 0f || f.tied) && (on && want == Swing.Upper || how == Swing.Upper)) { if (f.tied) Untie(f); _risen = f; _risenAt = _clock; f.body.Hit(at, G.Up * 3f, 0.3f); }          // any uppercut: A or X now, and up you go with him
@@ -266,7 +266,7 @@ namespace Duskline
         {
             f.comes -= dt; if (f.mood != Mood.Air && f.mood != Mood.Down || f.grabbed > 0f || f.beaten) { f.comes = 0f; return; } Vector3 m = b.Middle, d = m - head; d.y = 0f; float far = G.Len(d), y = world.FloorBelow(m + G.Up * 0.3f); if (far > (f.comes < 0.5f || f.mood == Mood.Down ? 2.1f : 1.35f) || far < 0.05f || m.y - y > 1.7f || Mathf.Abs(y - _posWas.y) > 0.5f) return;
             Vector3 v = b.Vel, to = head + d * (Mathf.Max(far, f.radius + Berth + 0.05f) / far); f.comes = f.juggle = 0f; Drop(f); f.yaw = Mathf.Atan2(d.x, d.z); f.pos = f.was = f.floorAt = Beside(f, new Vector3(to.x, y, to.z)); f.home = y; f.body.Lie(f.pos); f.rise = f.rose = 0.35f; f.vel = new Vector3(v.x, 0, v.z) * 0.15f; f.hot = false; f.Turn(Mood.Reel); f.struck = 1.4f; f.cool = Mathf.Max(f.cool, 1.4f); f.go = false;
-            Tell(Hit.Touch, f.Middle, 1f, f); Take(f); _string = WAITS; ask = 0f; if (due == Swing.Any) { beat = 0; Ask(_lastHand); }
+            Tell(Hit.Touch, f.Middle, 1f, f); Take(f); _string = WAITS; ask = 0f; if (free) Show(f, Opening.Face); else if (due == Swing.Any) { beat = 0; Ask(_lastHand); }
         }
 
         /// The last of them does not get away over the edge: your web has him, and he is back in front of you for the end he has coming.
@@ -358,10 +358,10 @@ namespace Duskline
         /// He stood there when the punch began, and the punch was real. His head may be anywhere just then, that does not matter.
         void Meant(int i, HandInput h, Swinger p)
         {
-            Foe f = pure ? Cue : mark ?? locked; if (f == null || !f.Up || !f.calmed || f.Flies || _rest[i] > 0f || _used[i] == _began[i] || p.dash > 0f || G.Len(h.vel) < 1.8f || !Thrown(i) || Guarded(f, head) || pure && !Repaid(f) && !Fits(i, G.Norm(h.vel), f, How(i, G.Norm(h.vel), f), next)) return;
+            Foe f = free ? Cue ?? locked : pure ? Cue : mark ?? locked; if (f == null || !f.Up || !f.calmed || f.Flies || _rest[i] > 0f || _used[i] == _began[i] || p.dash > 0f || G.Len(h.vel) < 1.8f || !Thrown(i) || Guarded(f, head) || pure && !free && !Repaid(f) && !Fits(i, G.Norm(h.vel), f, How(i, G.Norm(h.vel), f), next)) return;
             Vector3 to = f.pos - head, hand = p.pos + h.pos, at = hand - head, d = G.Norm(Went(i, 0.14f)); to.y = 0f; float far = G.Len(to); if (far > (f.heavy ? 1.6f : 1.3f) || far < 0.1f) return; to /= far;
-            float reach = G.Dot(at, to), y = hand.y - f.pos.y; bool round = G.Dot(d, to) < 0.6f; if (reach < (round ? 0.42f : 0.46f) || round && far > f.radius + 0.65f || G.Dot(d, to) < -0.25f || (round ? !Through(at, d, new Vector3(-to.z, 0, to.x)) : G.Flat(at - to * reach) > 0.26f * f.Scale) || y > f.calm[0].y + 0.2f || y < f.calm[2].y - 0.1f) return;
-            bool face = y > f.calm[1].y; _rest[i] = 0.25f; _way[i] = d; Smack(i, f, face ? Part.Head : Part.Body, Front(f, face), d, Mathf.Max(0.4f, Mathf.Clamp01((_peak[i] - 1.5f) / 4.5f)), p);
+            float reach = G.Dot(at, to), y = hand.y - f.pos.y; bool round = G.Dot(d, to) < 0.6f; if (reach < (round ? 0.42f : 0.46f) || round && far > f.radius + (free ? HOOKS : 0.65f) || G.Dot(d, to) < -0.25f || (round ? !Through(at, d, new Vector3(-to.z, 0, to.x)) : G.Flat(at - to * reach) > 0.26f * f.Scale) || y > f.calm[0].y + 0.2f || y < f.calm[2].y - 0.1f) return;
+            bool face = (free ? Goes(i, f, hand) - f.pos.y : y) > f.calm[1].y; _rest[i] = 0.25f; _way[i] = d; Smack(i, f, face ? Part.Head : Part.Body, Front(f, face), d, Mathf.Max(0.4f, Mathf.Clamp01((_peak[i] - 1.5f) / 4.5f)), p);
         }
 
         // --- counters -----------------------------------------------------------------------------------------------------------
@@ -394,7 +394,7 @@ namespace Duskline
             Vector3 at = f.At(Part.Head), away = f.Middle - head; away.y = 0f; away = G.Norm(away); f.parry = f.unseen = f.trying = false; f.landed = true; Count(1f); Earn(2); tempo.Gain(12f); _safe = Mathf.Max(_safe, 0.6f); _gap = Mathf.Max(_gap, wits ? 2f : 0.9f); _stop = 0.12f; slow = Mathf.Max(slow, 0.5f); _slowRest = Mathf.Max(_slowRest, 1.5f); _rest[hand] = 0.25f; _used[hand] = _began[hand];
             trace?.Invoke($"turned round: {f.kind}"); Tell(Hit.Counter, at, main ? 1f : 0.7f, f, hand, way); f.from = way; f.health = Mathf.Max(1f, f.health - 20f); f.body.Hit(at, way * 7f, 0.7f); f.vel = Vector3.zero;
             if (!main) { Topple(f, away * 2.4f + way * 2f + G.Up * 0.8f); f.hot = true; return; }
-            f.Turn(Mood.Reel); f.struck = 1.4f; f.open = 2f; f.cool = Mathf.Max(f.cool, 1.5f); Take(f); _string = pure ? WAITS : STRING + 0.6f; if (pure) { if (due == Swing.Any) beat = 0; beat++; Ask(hand); } Landed(f);          // and he is next, wide open
+            f.Turn(Mood.Reel); f.struck = 1.4f; f.open = 2f; f.cool = Mathf.Max(f.cool, 1.5f); Take(f); _string = pure ? WAITS : STRING + 0.6f; if (pure) { if (due == Swing.Any) beat = 0; beat++; Ask(hand); if (free) Show(f, Opening.Wide); } Landed(f);          // and he is next, wide open
         }
 
         // --- two hands on somebody -----------------------------------------------------------------------------------------------

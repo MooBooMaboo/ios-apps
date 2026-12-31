@@ -27,7 +27,7 @@ namespace Duskline
         }
 
         public readonly Vector3[] p = new Vector3[N], v = new Vector3[N], goal = new Vector3[N]; public readonly float[] firm = new float[N];      // firm: 1 the muscle has it, 0 it hangs
-        public bool busy;          // swinging at somebody: every muscle does its own work
+        public bool busy, posed;          // swinging at somebody: every muscle does its own work
         public readonly int[] held = { -1, -1 }; public readonly Vector3[] hand = new Vector3[2];              // a joint in your left or right fist
         public readonly bool[] near = new bool[2]; public float light = 1f;      // your empty hands are close; how much of gravity it feels
         public float flail; public bool claws; public Vector3 claw; float _air;                                                                        // off the ground and not happy about it: how wildly the limbs go
@@ -139,7 +139,7 @@ namespace Duskline
             bool met = false; Vector3 side = Chest.x;
             for (int s = 0; s < 2; s++) for (int j = 0; j < 2; j++)                      // arms are light: they are simply knocked aside
             {
-                int u = (j == 0 ? SHO : ELB) + s, w = (j == 0 ? ELB : FIST) + s; Vector3 e = G.OnSegment(at, p[u], p[w]), o = e - at; float n = G.Len(o), least = 0.045f * scale + r; if (n >= least || n < 1e-4f || s == spare || held[0] == w || held[1] == w) continue;
+                int u = (j == 0 ? SHO : ELB) + s, w = (j == 0 ? ELB : FIST) + s; Vector3 e = G.OnSegment(at, p[u], p[w]), o = e - at; float n = G.Len(o), least = 0.045f * scale + r; if (n >= least || n < 1e-4f || s == spare || spare == 2 || held[0] == w || held[1] == w) continue;
                 float t = G.Dist(e, p[u]) / Mathf.Max(G.Dist(p[u], p[w]), 1e-4f); o *= (least - n) / n; if (j == 1) Move(u, o * (1f - t)); Move(w, o * Mathf.Max(t, 0.4f)); firm[w] = Mathf.Min(firm[w], 0.45f);
             }
             Vector3 a = (p[HIP] + p[HIP + 1]) * 0.5f, b = (p[SHO] + p[SHO + 1]) * 0.5f, q = G.OnSegment(at, a, b), d = q - at; float l = G.Len(d), far = l > 1e-4f ? (0.125f + 0.06f * Mathf.Abs(G.Dot(d / l, side))) * scale + r : 0f;
@@ -174,7 +174,7 @@ namespace Duskline
             if (roped) { Pull(KNEE, KNEE + 1, 0.15f * scale, 2); Pull(FOOT, FOOT + 1, 0.12f * scale, 2); }
             // Knees go one way, elbows the other.
             Vector3 back = Chest.z;
-            for (int s = 0; s < 2; s++) { Bend(HIP + s, KNEE + s, FOOT + s, back * -1f); Bend(SHO + s, ELB + s, FIST + s, back); }
+            for (int s = 0; s < 2; s++) { Bend(HIP + s, KNEE + s, FOOT + s, back * -1f); Bend(SHO + s, ELB + s, FIST + s, posed ? G.Norm(goal[ELB + s] - (goal[SHO + s] + goal[FIST + s]) * 0.5f) : back); }
             if (ropeLen >= 0f) for (int s = 0; s < 2; s++) { Vector3 d = p[SHO + s] - rope; float l = G.Len(d); if (l > ropeLen) p[SHO + s] = rope + d * (ropeLen / l); }
             for (int i = 0; i < 2; i++) if (held[i] >= 0) p[held[i]] = hand[i];
         }
@@ -274,7 +274,7 @@ namespace Duskline
             bool act = f.Attacking || (f.mood == Mood.Rest && f.t < 0.16f), wind = f.mood == Mood.Wind, hit = f.mood == Mood.Strike; Vector3 fist = Local(f.fist), lunge = Vector3.zero; float ready = Mathf.Clamp01(f.t / Mathf.Max(f.can.wind, 0.1f));
             float crouch = 0.045f, twist = 0.22f, bend = -0.07f - Mathf.Min(speed * 0.045f, 0.24f), rate = 9f; Vector3 lean = Vector3.zero;
             FoeKind who = f.kind; bool big = who == FoeKind.Loader, aloft = f.mood == Mood.Air; float now = _time, roll = 0f, shift = 0f, toes = 0f; Vector3 nod = Vector3.zero;                                       // roll: shoulders to one side; shift: hips over one foot; toes: heels off the ground; nod: where the head goes besides
-            float sway = f.mood == Mood.Fight || f.mood == Mood.Rest ? 1f - Mathf.Clamp01(speed / 0.7f) : 0f; crouch += 0.012f * sway * Mathf.Sin(_time * 7f);                       // nobody in a fight stands quite still
+            float sway = (f.mood == Mood.Fight || f.mood == Mood.Rest ? 1f - Mathf.Clamp01(speed / 0.7f) : 0f) * (1f - 0.55f * f.quiet); crouch += 0.012f * sway * Mathf.Sin(_time * 7f);                       // nobody in a fight stands quite still
             Vector3 l = V(-0.15f, 1.33f + 0.012f * sway * Mathf.Sin(_time * 7f + 1f), -0.40f), r = V(0.16f, 1.27f + 0.012f * sway * Mathf.Sin(_time * 7f + 2f), -0.30f); float swing = Mathf.Clamp01((speed - 2.2f) / 1.6f), beat = _phase * G.Tau;
             if (swing > 0f && !act) { l = Vector3.Lerp(l, V(-0.25f, 1.12f + 0.10f * Mathf.Cos(beat), -0.10f - 0.30f * Mathf.Cos(beat)), swing); r = Vector3.Lerp(r, V(0.25f, 1.12f - 0.10f * Mathf.Cos(beat), -0.10f + 0.30f * Mathf.Cos(beat)), swing); twist = Mathf.Lerp(twist, 0.18f * Mathf.Cos(beat), swing); }
             float step2 = Mathf.Cos(beat), run = swing;
@@ -306,6 +306,7 @@ namespace Duskline
             if (f.mood == Mood.Fight && f.t < 0.55f && f.freed <= 0f && f.shots == 0 && !f.go && _calm > 1f) { float e = Mathf.Sin(f.t / 0.55f * Mathf.PI); bend += 0.20f * e; crouch += 0.04f * e; l += V(-0.08f, 0.10f, 0.05f) * e; r += V(0.08f, 0.10f, 0.05f) * e; nod.z += 0.04f * e; }          // there he is!
             _calm = f.mood == Mood.Stand ? _calm + dt : f.t > 0.6f ? 0f : _calm;
             Taunt(f, sway * (f.go && f.cool < 0.7f ? 0f : 1f), now, shield, two, ref l, ref r, ref bend, ref twist, ref crouch, ref nod);
+            if (f.ready > 0f && !act && f.kind == FoeKind.Runner) { float e = G.Smooth(0f, 1f, f.ready); l = Vector3.Lerp(l, V(-0.14f, 1.45f, -0.36f), e); r = Vector3.Lerp(r, V(0.15f, 1.41f, -0.30f), e); bend = Mathf.Lerp(bend, -0.13f, e); crouch = Mathf.Lerp(crouch, 0.08f, e); }
             if (f.cheer) { float up2 = Mathf.Abs(Mathf.Sin(now * 5f)); crouch = 0.05f - 0.06f * up2; toes = 1f; bend = 0.10f; twist = 0.15f * Mathf.Sin(now * 2.5f); r = V(0.24f, 1.72f + 0.14f * up2, -0.10f); if (!shield) l = V(-0.26f, 1.66f + 0.14f * up2, -0.08f); }
             if (shield) l = Vector3.Lerp(fist + V(0, 0, 0.05f), V(-0.04f, 1.96f, -0.14f), f.high);          // over his head when you are over his head
             if (act)
@@ -324,7 +325,16 @@ namespace Duskline
                     case Move.Shoot: r = fist; Vector3 aim = G.Norm(Local(f.aim) - fist); l = two ? fist + aim * 0.36f : fist + V(-0.05f, -0.05f, 0.03f); twist = two ? 0.55f : 0.15f; if (two) r = fist - aim * 0.02f; bend = f.mood == Mood.Strike ? 0.08f : -0.04f; break;
                 }
             }
-            if (f.mood == Mood.Reel)
+            Reaction took = default; float body = 0f, whip = 0f, arms = 0f, steps = 0f, hops = 0f;
+            if (f.react != React.None)
+            {
+                f.joltT += dt; float u = f.joltT, more = f.form == Reaction.STUMBLE ? Reaction.LONGER : 0f; took = Reaction.For(f.react, f.joltBy);
+                float fades = 1f - G.Smooth(Reaction.FULL, Reaction.OVER + more, u); body = fades * f.jolt * Reaction.Body(f.form); whip = fades * f.jolt * Reaction.Head(f.form); arms = 1f - G.Smooth(Reaction.ARMS, Reaction.ARMS_OVER, u);
+                steps = (1f - G.Smooth(Reaction.STANDS + more, Reaction.HOME + more, u)) * f.jolt * Reaction.Steps(f.form); hops = Hop(u, 0f, 0.15f) + Hop(u, Reaction.STANDS + more, Reaction.HOME + more); if (f.form == Reaction.STUMBLE) hops += Hop(u, 0.17f, 0.32f) * 0.7f;
+                if (u >= Reaction.HOME + more) f.react = React.None;
+            }
+            bool reacts = f.react != React.None;
+            if (f.mood == Mood.Reel && !reacts)
             {   // Rocked: the arms go out for balance and the body goes on after the blow.
                 float e = Mathf.Clamp01(1f - f.t / 0.55f) * (big ? 0.6f : 1f); Vector3 away = face.Undo(f.from); away.y = 0f; away = G.Norm(away) * e; crouch = 0.07f + 0.07f * e; lean += away * -0.14f; bend += away.z * -0.22f; roll += away.x * 0.22f; nod += away * -0.05f;
                 if (!shield) l = Vector3.Lerp(l, V(-0.46f, 1.30f, -0.16f), e); r = Vector3.Lerp(r, V(0.48f, 1.20f, -0.12f), e);
@@ -353,25 +363,53 @@ namespace Duskline
             float low = 1f - f.rise; crouch += low * 0.42f; bend -= low * 0.7f;                                    // getting up: a hand on the ground, one knee, and up
             if (low > 0f && !tied) { float push = G.Smooth(0.25f, 0.7f, low); if (!shield) l = Vector3.Lerp(l, V(-0.26f, 0.52f, -0.36f), push); r = Vector3.Lerp(r, V(0.22f, 0.86f, -0.30f), push); roll += 0.16f * push; nod.y -= 0.02f * push; }
 
+            float spooked = f.spookT > 0f && f.Up && !act && !tied ? G.Smooth(0f, 0.12f, f.spookT) * (1f - G.Smooth(0.34f, 0.75f, f.spookT)) : 0f;
+
+            if (spooked > 0f)
+
+            {
+
+                Vector3 off = face.Undo(f.spookBy) * -1f; float duck = f.spook == 2 ? 1f : 0f, back = f.spook == 1 ? 1f : 0f; lean += off * (0.10f * spooked); nod += off * (0.07f * spooked); crouch += (0.05f + 0.17f * duck) * spooked; roll += off.x * 0.22f * spooked;
+
+                bend = Mathf.Lerp(bend, off.z * 0.20f - 0.32f * duck, spooked); twist = Mathf.Lerp(twist, off.x * 0.5f, spooked); if (!shield) l = Vector3.Lerp(l, back > 0f ? V(-0.24f, 1.34f, -0.46f) : V(-0.12f, 1.60f - 0.06f * duck, -0.24f), spooked); r = Vector3.Lerp(r, back > 0f ? V(0.26f, 1.30f, -0.42f) : V(0.15f, 1.55f - 0.06f * duck, -0.20f), spooked);
+
+            }
+
+            bool opens = f.opening != Opening.None && f.dazed > 0f; OpenPose show = OpenPose.For(f.opening, now); float open = opens ? G.Smooth(0f, 1f, f.dazed) : 0f, quick = 12f, settle = 10f, leans = 11f; if (spooked > 0f) { quick = 22f; settle = 18f; leans = 18f; }
+            if (opens) { roll = Mathf.Lerp(roll, show.roll, open); nod = Vector3.Lerp(nod, show.nod, open); quick = show.spring; settle = 16f; leans = 16f; rate = Mathf.Max(rate, 22f); }
+            if (reacts)
+            {
+                roll = Mathf.LerpUnclamped(roll, took.roll, body); nod = Vector3.LerpUnclamped(nod, took.nod, whip); lean += took.sway * body; quick = Mathf.Max(quick, 30f); settle = 24f; leans = 30f; rate = 34f;
+                if (f.form == Reaction.STUMBLE) { float totter = Mathf.Sin(f.joltT * 13f) * body; roll += 0.14f * totter; lean.x += 0.04f * totter; }
+            }
             // Hips first, then the shoulders, then the arm: each on a spring, so one attack runs into the next without a seam.
-            _roll = G.Settle(_roll, ref _rollV, roll, tied ? 22f : 11f, dt); _nod = G.Settle(_nod, ref _nodV, nod, tied ? 22f : 11f, dt);
+            _roll = G.Settle(_roll, ref _rollV, roll, tied ? 22f : leans, dt); _nod = G.Settle(_nod, ref _nodV, nod, tied ? 22f : leans, dt);
             if (f.dazed > 0f)
             {   // In the middle of your string: the guard is down and they sway on their feet, wide open.
                 float k = G.Smooth(0f, 1f, f.dazed), a = _time * 3.1f + f.id; if (f.kind != FoeKind.Shield) l = Vector3.Lerp(l, V(-0.33f, 0.92f + 0.02f * Mathf.Sin(a), -0.10f), k); r = Vector3.Lerp(r, V(0.33f, 0.92f - 0.02f * Mathf.Sin(a), -0.10f), k);
                 bend += 0.07f * k; twist += 0.09f * k * Mathf.Sin(a); nod.z += 0.10f * k * Mathf.Sin(a * 0.7f); crouch += 0.02f * k;
             }
+            if (opens)
+            {
+                if (!shield) l = Vector3.Lerp(l, show.left, open); r = Vector3.Lerp(r, show.right, open);
+                bend = Mathf.Lerp(bend, show.bend, open); crouch = Mathf.Lerp(crouch, show.crouch, open); twist = Mathf.Lerp(twist, show.twist, open);
+            }
+            if (reacts)
+            {
+                bend = Mathf.LerpUnclamped(bend, took.bend, body); twist = Mathf.LerpUnclamped(twist, took.twist, body); crouch = Mathf.LerpUnclamped(crouch, 0.04f + took.crouch, body); if (!shield) l = Vector3.Lerp(l, took.left, arms); r = Vector3.Lerp(r, took.right, arms);
+            }
             if (_fresh) { _crouch = crouch; _twist = twist; _bend = bend; _hand[0] = l; _hand[1] = r; }
-            _crouch = G.Settle(_crouch, ref _crouchV, crouch, 10f, dt); _twist = G.Settle(_twist, ref _twistV, twist, rate, dt); _bend = G.Settle(_bend, ref _bendV, bend, rate * 0.8f, dt);
+            _crouch = G.Settle(_crouch, ref _crouchV, crouch, settle, dt); _twist = G.Settle(_twist, ref _twistV, twist, rate, dt); _bend = G.Settle(_bend, ref _bendV, bend, rate * 0.8f, dt);
             for (int k = 0; k < 2; k++)
             {
                 // The arm that strikes is exactly where the fight says it is by the time it goes, and only then.
                 bool mine = (act && (k == side || f.move == Move.Slam)) || (shield && k == 0); _own[k] = Mathf.MoveTowards(_own[k], mine ? 1f : 0f, dt / 0.30f);
-                Vector3 to = k == 0 ? l : r, old = _hand[k]; _hand[k] = G.Settle(old, ref _handV[k], to, mine ? 30f : 12f, dt); if (!mine || dt <= 0f) continue;
+                Vector3 to = k == 0 ? l : r, old = _hand[k]; _hand[k] = G.Settle(old, ref _handV[k], to, mine ? 30f : quick, dt); if (!mine || dt <= 0f) continue;
                 _hand[k] = Vector3.Lerp(_hand[k], to, G.Smooth(0f, 1f, _own[k])); _handV[k] = (_hand[k] - old) / dt;
             }
             // Too far for the arm? Then the whole body goes along: a step into the punch. Before it the weight goes back.
             Vector3 want = lean; if (lunge != Vector3.zero && f.mood == Mood.Strike) { Vector3 d = lunge - Flesh.Rest[Flesh.SHO + side]; float over = G.Len(d) - (UPPER + LOWER) * 0.97f; if (over > 0f) want = G.Limit(V(d.x, 0, d.z), Mathf.Min(over * 1.3f, 0.50f)); }
-            _lunge = G.Settle(_lunge, ref _lungeV, want + V(shift, 0, 0), hit ? 42f : 9f, dt);
+            _lunge = G.Settle(_lunge, ref _lungeV, want + V(shift, 0, 0), hit ? 42f : reacts ? 20f : 9f, dt);
 
             // Legs. They cover the ground the fight says they covered, in whichever direction.
             float cycle = Mathf.Lerp(1.05f, 2.5f, Mathf.Clamp01(speed / 4.6f)); _phase = (_phase + (f.walked - _walked) / scale / cycle) % 1f; _walked = f.walked;
@@ -389,7 +427,8 @@ namespace Duskline
                     if (low > 0f && k == 1) { to.z += 0.26f * low; tip[k] -= 0.7f * low; } if (f.mood == Mood.Reel) to += V(_lunge.x, 0, _lunge.z) * (k == 1 ? 1.6f : 0.4f);
                     float heel = toes * (k == 0 ? 0.6f + 0.4f * Mathf.Sin(now * 5.2f) : 0.6f - 0.4f * Mathf.Sin(now * 5.2f)) * (1f - moving); lift += 0.045f * heel; tip[k] -= 0.38f * heel;
                 }
-                if (k == 0) lift += Mathf.Min(0.07f, 0.035f * G.Len(_lungeV)) * (1f - moving); to.y += lift; _foot[k] = _fresh ? to : G.Settle(_foot[k], ref _footV[k], to, Mathf.Lerp(15f, 60f, moving), dt);
+                float treads = Mathf.Lerp(15f, 60f, moving); if (reacts && !aloft && !roped) { to += (k == 0 ? took.near : took.far) * steps; lift += 0.055f * hops * f.jolt + 0.075f * took.heels * body; tip[k] -= 0.7f * took.heels * body + 0.25f * hops; treads = Mathf.Max(treads, 28f); }
+                if (k == 0) lift += Mathf.Min(0.07f, 0.035f * G.Len(_lungeV)) * (1f - moving); to.y += lift; _foot[k] = _fresh ? to : G.Settle(_foot[k], ref _footV[k], to, treads, dt);
             }
 
             Vector3 World(Vector3 p) => f.pos + face * p * scale;
@@ -407,12 +446,13 @@ namespace Duskline
         }
         float _calm;
         static float moving0(float speed) => Mathf.Clamp01(speed / 0.7f);
+        static float Hop(float t, float from, float to) => t > from && t < to ? Mathf.Sin((t - from) / (to - from) * Mathf.PI) : 0f;
 
         /// Not his turn, and nothing better to do: every few seconds he lets you know what he thinks of you.
         static void Taunt(Foe f, float free, float now, bool shield, bool two, ref Vector3 l, ref Vector3 r, ref float bend, ref float twist, ref float crouch, ref Vector3 nod)
         {
-            float every = 5.5f + f.id % 3 * 1.3f, u = (now % every) / 1.7f; if (u >= 1f || free <= 0f || f.mood != Mood.Fight || f.t < 1f || f.shots > 0) return;
-            float e = G.Smooth(0f, 0.2f, u) * G.Smooth(1f, 0.8f, u) * free, twice = Mathf.Sin(u * G.Tau * 2f); bool other = ((int)(now / every) + f.id) % 2 == 0; Vector3 a = l, b = r; float chest = bend, turn = twist;
+            float every = 5.5f + f.id % 3 * 1.3f, u = f.says < 0f ? (now % every) / 1.7f : f.says / 1.7f; if (u >= 1f || free <= 0f || f.mood != Mood.Fight || f.t < 1f || f.shots > 0) return;
+            float e = G.Smooth(0f, 0.2f, u) * G.Smooth(1f, 0.8f, u) * free, twice = Mathf.Sin(u * G.Tau * 2f); bool other = (f.says < 0f ? (int)(now / every) + f.id : f.said) % 2 == 0; if (f.says >= 0f) e *= 1f - f.quiet; Vector3 a = l, b = r; float chest = bend, turn = twist;
             switch (f.kind)
             {
                 case FoeKind.Runner: case FoeKind.Cutter:

@@ -22,7 +22,7 @@ namespace Duskline
         // --- A or X: up ------------------------------------------------------------------------------------------------------
 
         void Landed(Foe f) { _hit = f; _hitAt = _clock; }
-        bool Rides => _risen != null && up == null && _clock - _risenAt < WITH && (_risen.mood == Mood.Air || pure && _risen.Up && G.Flat(_risen.Middle - head) < 2f) && foes.Contains(_risen);
+        bool Rides => !free && _risen != null && up == null && _clock - _risenAt < WITH && (_risen.mood == Mood.Air || pure && _risen.Up && G.Flat(_risen.Middle - head) < 2f) && foes.Contains(_risen);
         /// He would go up with you now.
         public Foe Riding => pure && Rides && !lost ? _risen : null;
         bool Fresh => _hit != null && _hit.act == null && _clock - _hitAt < LATE && foes.Contains(_hit);

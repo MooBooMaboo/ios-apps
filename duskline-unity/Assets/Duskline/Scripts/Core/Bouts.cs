@@ -10,7 +10,7 @@ namespace Duskline
     {
         public enum Place { Roof, Park, Roofs }
 
-        public class Plan { public string id, name, note, tip, arms; public Place place; public int room, small, heavy; public string[] waves; }
+        public class Plan { public string id, name, note, tip, arms; public Place place; public int room, small, heavy; public string[] waves; public bool Free => id == "freeflow"; }
 
         // R runner, G gunner, C cutter, S shield, P spotter, D drone, L loader, B baton
         public static readonly Plan[] All = {
@@ -19,6 +19,7 @@ namespace Duskline
             new Plan { id = "riot", name = "Riot Line", note = "Shields, batons and blades", tip = "Shield: [web] on it, then [grab]. Red means move, and a blade most of all", place = Place.Roof, room = 90, small = 2, heavy = 1, waves = new[] { "SR", "SBC", "SBCG" } },
             new Plan { id = "overwatch", name = "Overwatch", note = "Rifles and drones", tip = "Red line on you: do not hang still. Get the shooters, and their drones drop too", place = Place.Roofs, room = 60, small = 1, waves = new[] { "PPDD", "PDDD" } },
             new Plan { id = "heavy", name = "Heavy Lift", note = "The big one, and friends", arms = "His fists hit the floor: [jump]. He has your web? Let go", tip = "The big one: follow the arrows, at his belly. His arm comes round: [duck]", place = Place.Roof, room = 110, small = 3, heavy = 2, waves = new[] { "L", "LRR", "LCRR" } },
+            new Plan { id = "freeflow", name = "Freeflow Test", note = "New way to fight, a test", tip = "Hit him where his hands are not", place = Place.Roof, room = 90, small = 2, waves = new[] { "RRR" } },
         };
 
         // What goes on in the city. The more of them you have stopped, the further down this list they come from.
@@ -85,6 +86,7 @@ namespace Duskline
             float Far(City.Part p) => G.Flat((p.lo + p.hi) * 0.5f - home); roofs.Sort((a, b) => Far(a).CompareTo(Far(b)));
             foreach (Plan p in All)
             {
+                if (p.Free) { found[p] = found[All[0]]; continue; }
                 if (p.place == Place.Park) { found[p] = new Site(Park(c)); continue; }
                 foreach (City.Part r in roofs)
                 {
@@ -152,7 +154,7 @@ namespace Duskline
         /// From the top: you at your corner, the first of them opposite.
         public void Begin()
         {
-            float left = _fight.tempo.left; _fight.Clear(); _fight.tempo.left = street ? left : 50f; wave = -1; time = _rest = 0f; _turn = 0; _over = false;
+            float left = _fight.tempo.left; _fight.Clear(); _fight.free = plan.Free; _fight.tempo.left = street ? left : 50f; wave = -1; time = _rest = 0f; _turn = 0; _over = false;
             for (int k = 0; k < plan.small + plan.heavy; k++)
             {
                 bool heavy = k >= plan.small; float r = heavy ? 0.6f : 0.34f; Vector3 at = Pick(6f, start.pos, 0.35f); _fight.Put(at + G.Up * r, r, heavy, heavy ? 1 : 0);

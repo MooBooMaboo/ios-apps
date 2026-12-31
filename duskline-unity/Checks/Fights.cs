@@ -12,7 +12,7 @@ namespace DusklineChecks
     {
         public readonly SolidWorld w = new SolidWorld(); public readonly Swinger p; public readonly Controls c = new Controls(); public readonly Fight f; public float hz = 72, t;
         public readonly List<Blow> log = new List<Blow>(); public readonly Vector3[] arm = { new Vector3(-0.22f, 1.25f, -0.3f), new Vector3(0.22f, 1.25f, -0.3f) };
-        public int most; public float leastFront = 1, deepest; public bool bumped, clench; public string snag = "";          // clench: squeezes grip and trigger with every punch, as people do
+        public int most; public float leastFront = 1, deepest; public bool bumped, clench; public string snag = ""; public Action tick;          // clench: squeezes grip and trigger with every punch, as people do
 
         public Boxer(bool walls = true, uint seed = 11)
         {
@@ -32,7 +32,7 @@ namespace DusklineChecks
                 f.Hands(p, c); bool over = p.vaulting > 0; p.Step(dt, c); f.Step(dt, p, c); t += dt; if (clench && snag == "") for (int i = 0; i < 2; i++) if (f.grip[i] != null) snag = $"hand {i} took hold of somebody"; else if (p.lines[i].state != LineState.Idle || f.lines[i].state != LineState.Idle) snag = $"hand {i} shot a web";
                 most = Math.Max(most, f.foes.Count(e => e.Attacking)); foreach (Blow q in f.blows) if (q.type == Hit.Warn) leastFront = MathF.Min(leastFront, G.Dot(G.Norm(q.foe.pos - f.head), c.look));
                 foreach (Foe e in f.foes) if (!e.Flies) deepest = MathF.Max(deepest, e.mood == Mood.Air || e.mood == Mood.Down || e.mood == Mood.Out ? e.body.p.Max(Inside) : Inside(e.pos + G.Up * 0.9f));          // off his feet he can hang bent over an edge: then it is the body itself
-                log.AddRange(f.blows); f.blows.Clear(); bumped = over || p.events.Any(e => e.type != Did.Boost); p.events.Clear(); foreach (SwingLine l in f.lines) l.events.Clear(); foreach (SwingLine l in p.lines) l.events.Clear();
+                log.AddRange(f.blows); f.blows.Clear(); bumped = over || p.events.Any(e => e.type != Did.Boost); p.events.Clear(); foreach (SwingLine l in f.lines) l.events.Clear(); foreach (SwingLine l in p.lines) l.events.Clear(); tick?.Invoke();
             }
         }
         float Inside(Vector3 q)

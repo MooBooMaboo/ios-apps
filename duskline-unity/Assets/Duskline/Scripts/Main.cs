@@ -36,7 +36,7 @@ namespace Duskline
             _cam.allowHDR = false; _cam.allowMSAA = true; _cam.useOcclusionCulling = false; _cam.clearFlags = CameraClearFlags.Skybox;
             FindHeadset();
             _game = new Game(transform, _cam, _in) { buzz = Buzz, quit = Quit, wait = true };
-#if UNITY_EDITOR
+#if UNITY_EDITOR || UNITY_STANDALONE
             Fight.trace = s => Debug.LogFormat(LogType.Log, LogOption.NoStacktrace, null, "Duskline hands: {0}", s);                    // what real hands do, to set the limits by
 #endif
             if (Link.READY) Ears(true);
@@ -79,7 +79,7 @@ namespace Duskline
         void Update()
         {
             float dt = Time.unscaledDeltaTime;
-#if UNITY_EDITOR
+#if UNITY_EDITOR || UNITY_STANDALONE
             Paced();
 #endif
             FindHeadset();
@@ -88,7 +88,7 @@ namespace Duskline
             _game.Tick(Mathf.Clamp(dt, 0.001f, 0.05f));
         }
 
-#if UNITY_EDITOR
+#if UNITY_EDITOR || UNITY_STANDALONE
         readonly List<float> _times = new List<float>();
         /// How even the frames of a fight were, told once it is over: what "smooth" is, in numbers.
         void Paced()

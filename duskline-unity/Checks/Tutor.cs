@@ -149,9 +149,9 @@ namespace DusklineChecks
                 }
                 case Skill.Slow: p.b = true; p.Go(0.1f); p.b = false; p.Go(0.3f); break;
                 // The fights: somebody who has played for an hour, or at a keyboard whatever the sign says.
-                case Skill.Follow: case Skill.Star: case Skill.Call: case Skill.Rise: case Skill.Pass: case Skill.Big: case Skill.Gang:
+                case Skill.Follow: case Skill.Star: case Skill.Call: case Skill.Rise: case Skill.Pass: case Skill.Hands: case Skill.Round: case Skill.Bent: case Skill.Next: case Skill.Big: case Skill.Gang:
                 {
-                    if (!Desk) { var him = new Fighter(p) { rises = l.Now == Skill.Rise, plain = l.Now == Skill.Rise || l.Now == Skill.Follow || l.Now == Skill.Pass }; for (int k = 0; k < (l.Real ? 60 : 25) && !On(step); k++) him.Fight(1); break; }
+                    if (!Desk) { var him = new Fighter(p) { rises = l.Now == Skill.Rise, plain = l.Now == Skill.Rise || l.Now == Skill.Follow || l.Now == Skill.Pass || l.New }; for (int k = 0; k < (l.Real ? 60 : 25) && !On(step); k++) him.Fight(1); break; }
                     for (int k = 0; k < (l.Real ? 160 : 25) && !On(step); k++)
                     {
                         Foe q = f.up ?? f.To ?? f.foes.LastOrDefault(e => e.mood != Mood.Out && !e.beaten && e.rise >= 1 && e.act == null); if (q == null || f.Bag != null) { if (f.Bag != null) Key(v => p.i.punch = v, 0.05f); else p.Go(0.3f); continue; }
@@ -267,7 +267,7 @@ namespace DusklineChecks
             Ok(dark && pier && came < 8 && g.lesson == null && Known() && g.Paused && g.menu.title == "Mission complete", "win the last fight and you stand on the pier: the light goes on, the ferry comes in, and you are done", $"dark before {dark}, on the pier in the light {pier}, ferry from {away:0} m to {came:0} m, menu \"{g.menu.title}\""); g.CloseMenu(); p.Go(0.5f);
 
             // The end of the extra ones: up the lighthouse, and home.
-            float berth = 0; l = From(all - 1); Ok((bool)typeof(Game).GetField("_lit", F).GetValue(g), "the lamp is lit when you are up there", ""); p.Go(34); berth = G.Dist(g.city.world.movers.ferry, g.city.berth); g.player.Teleport(g.city.berth + new Vector3(0, 9, 14)); for (int k = 0; k < 3 && !l.Over; k++) { l.used = true; p.Go(2.5f); }
+            float berth = 0; l = From(Lesson.NEW - 1); Ok((bool)typeof(Game).GetField("_lit", F).GetValue(g), "the lamp is lit when you are up there", ""); p.Go(34); berth = G.Dist(g.city.world.movers.ferry, g.city.berth); g.player.Teleport(g.city.berth + new Vector3(0, 9, 14)); for (int k = 0; k < 3 && !l.Over; k++) { l.used = true; p.Go(2.5f); }
             Ok(berth < 6 && l.Over && g.player.grounded && MathF.Abs(g.player.pos.y - (City.SEA + 3.3f)) < 0.2f, "the ferry comes in, and you can land on it", $"{berth:0.0} m from the pier, you at {g.player.pos.y - City.SEA:0.0} m above the water, over {l.Over}");
             p.Go(12); Ok(g.lesson == null && Known() && G.Dist(g.player.pos, g.city.starts[0].pos) < 2 && g.Paused && g.menu.title == "Mission complete" && !g.fight.On, "after that you wake up in the apartment", $"menu \"{g.menu.title}\"");
         }

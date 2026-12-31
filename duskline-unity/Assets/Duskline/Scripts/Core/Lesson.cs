@@ -9,7 +9,8 @@ namespace Duskline
     {
         Walk, Jump, Climb, Release, Other, Kickoff, Climbing, Zip, Flip, Dive, Roll, Sling, Trick, Run, Tie, Perch, Reel, Glide, Haul, Flow,          // getting about
         Lock, Follow, Star, Call, Rise, Dodge, Side, Wrap, Arms, Kick, Throw, Slow, Back, Pass,                                                         // fighting
-        Big, Gang                                                                                                                                      // for real, with what you have learned
+        Big, Gang,                                                                                                                                     // for real, with what you have learned
+        Hands, Round, Bent, Next
     }
 
     /// The tutorial, which is mission one: over the roofs of the docks to the warehouse where they cut the light. Fifteen short steps, one thing at a time, and at the end you use all of it.
@@ -72,6 +73,11 @@ namespace Duskline
             S(Skill.Glide, "Glide", "There. Pier 9. Land on the roof, quiet as a bat.", "Jump off, [glide], and sail down", "Jump off and hold [glide]", "Hold it: [glide]", "Both arms straight out to the sides, like wings", Stage.Roof),
             S(Skill.Haul, "Up the lighthouse", "And now all the way up the lighthouse. Out the back!", "Run up the lighthouse. Web the wall ahead and [pull]", "Run up the lighthouse. Web the wall ahead and tap [zip]", "[web] the wall ahead, and [pull]", "Out of the back door. [jump] at the tower with [move] forward", Stage.Beacon, from: Stage.Main),
             S(Skill.Flow, "Free flow", "The best view there is. Now come down in style.", "Jump off to the pier, [flow], and turn yourself with [spin]", "Jump off to the pier, then press [flow]", "[flow], then [spin] turns you any way you like", "[flow] in the air, and turn yourself with [spin]", Stage.Dock),
+
+            S(Skill.Hands, "Look at his hands", "No signs on this one. Watch his hands: where they are not, that is where you hit him.", "Hands down? [punch] his face. Hands up at his face? [punch] his belly", hint: "Aim with your real fist. First high, then low, then high again", who: "R", times: 4, part: "The new fight", from: Stage.Far),
+            S(Skill.Round, "From the side", "One arm out of the way, and that whole side of him is yours.", "The side of his head is open? [hook], right at it", hint: "Open on your right? Swing your right arm round. On your left? The left one", who: "R", times: 4),
+            S(Skill.Bent, "Low and wide", "Bent over, or arms wide open. He is asking for it.", "Bent over? [upper] at his chin. Arms wide open? Both fists, at his chest", hint: "Bent over: from below. Arms wide: push both fists straight in, together", who: "R", times: 4),
+            S(Skill.Next, "The next one is coming", "Nearly done with him? Look round. The next one is on his way already.", "His knees give way? One hard [punch]. Then turn to the next man and swing", hint: "He waits beside you with his hands up. Swing at him, and you fly there", who: "RRR", times: 3),
         };
 
         // --- the parts --------------------------------------------------------------------------------------------------
@@ -80,9 +86,9 @@ namespace Duskline
         static int[] Starts() { var all = new System.Collections.Generic.List<int>(); for (int k = 0; k < Path.Length; k++) if (Path[k].part != null) all.Add(k); return all.ToArray(); }
         public static int Find(Skill s) => Array.FindIndex(Path, q => q.skill == s);
         /// So long you get to read a new card before anybody swings at you.
-        const float READ = 5f;
+        const float READ = 5f, NEARLY = 44f;
         /// So many steps are the tutorial, in so many parts. What comes after them is extra.
-        public static readonly int MAIN = Find(Skill.Gang) + 1, PARTS = PartOf(MAIN - 1) + 1;
+        public static readonly int MAIN = Find(Skill.Gang) + 1, PARTS = PartOf(MAIN - 1) + 1, NEW = Find(Skill.Hands);
 
         /// Which part this step is in, where that ends, and what you learn in it.
         public static int PartOf(int step) { int k = Parts.Length - 1; while (k > 0 && Parts[k] > step) k--; return k; }
@@ -101,7 +107,7 @@ namespace Duskline
         {
             _decks = city.rig; _world = city.world; var gates = new Vector3[_decks.Length]; for (int k = 0; k < gates.Length; k++) gates[k] = _decks[k].start.pos + G.Up * 7f;
             trail = new Run(new Route { id = "rig", name = "The docks", note = "", gates = gates });
-            first = Mathf.Clamp(from, 0, Path.Length - 1); _end = first < MAIN ? MAIN : Path.Length; while (at < first) Next(); Point(); news = moved = false;
+            first = Mathf.Clamp(from, 0, Path.Length - 1); _end = first < MAIN ? MAIN : first < NEW ? NEW : Path.Length; while (at < first) Next(); Point(); news = moved = false;
         }
 
         public City.Start start => _decks[_from].start;
@@ -109,6 +115,9 @@ namespace Duskline
         public bool Over => at >= _end;
         public bool Real => Now == Skill.Gang || Now == Skill.Big;                           // this is what it is like out there
         public bool Fights => Here.who != null && !Over;
+        public bool New => !Over && at >= NEW;
+        static readonly Opening[] HighLow = { Opening.Face, Opening.Belly }, LeftRight = { Opening.SideRight, Opening.SideLeft }, LowWide = { Opening.Under, Opening.Wide };
+        public Opening[] Drill => Now == Skill.Hands ? HighLow : Now == Skill.Round ? LeftRight : Now == Skill.Bent ? LowWide : null;
         public bool Meters => !Fights || Real || at >= MAIN || Now == Skill.Wrap;            // the bars are for when you need them
         public Skill Now => Over ? (Skill)999 : Path[at].skill;
         public Step Here => Path[Mathf.Min(at, _end - 1)];
@@ -219,14 +228,14 @@ namespace Duskline
                 else
                 {
                     _gone = 0f; if (f.foes.Count > 4) f.foes.RemoveAt(0);
-                    him = Send(f, kind, Now == Skill.Side ? Beside(you, look) : Now == Skill.Pass ? Corner(f, you, look, here) : Spot(f, you, look, Now == Skill.Follow || Now == Skill.Call || Now == Skill.Rise ? 4f : 6f), you); him.cool = 1f;
+                    him = Send(f, kind, Now == Skill.Side ? Beside(you, look) : Now is Skill.Pass or Skill.Next ? Corner(f, you, look, here) : Spot(f, you, look, Now == Skill.Follow || Now == Skill.Call || Now == Skill.Rise || New ? 4f : 6f), you); him.cool = 1f;
                 }
             }
             foreach (Foe q in f.foes)
             {
                 if (Here.who.Length == 1 ? q != him : q.mood == Mood.Out || !Fits(q)) continue; if (q == f.up || q.act != null) continue;
-                if (!q.beaten) q.health = Now == Skill.Star ? Mathf.Min(q.health, 10f) : q.can.health;
-                q.still = Now == Skill.Side ? G.Flat(q.pos - you) < 1.6f : !(Now is Skill.Kick or Skill.Throw or Skill.Dodge or Skill.Back or Skill.Pass);
+                if (!q.beaten) q.health = Now == Skill.Star ? Mathf.Min(q.health, 10f) : Now == Skill.Next ? Mathf.Min(q.health, NEARLY) : q.can.health;
+                q.still = Now == Skill.Side ? G.Flat(q.pos - you) < 1.6f : !(Now is Skill.Kick or Skill.Throw or Skill.Dodge or Skill.Back or Skill.Pass or Skill.Next);
                 q.cool = Now is Skill.Dodge or Skill.Side or Skill.Back && since > READ ? Mathf.Min(q.cool, 0.8f) : Mathf.Max(q.cool, 0.5f);          // read the card first
             }
         }

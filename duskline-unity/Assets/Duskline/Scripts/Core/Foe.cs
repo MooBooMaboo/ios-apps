@@ -62,7 +62,7 @@ namespace Duskline
         public Vector3 aim, fist, fistWas, from; public bool locked, landed;               // where it goes, where the fist is
         public Vector3 floorAt, hangFrom; public float home;                               // height they fight at
         internal Vector3 off, offV;                                                        // the fist from the feet, and how it moves
-        public float stun, dazed, high; internal readonly Vector3[] calm = new Vector3[3]; internal bool calmed; internal readonly int[] did = new int[14]; internal float didT = -99f; internal Thing load; internal bool unseen; public bool parry; internal float parryAt;          // high: his shield is over his head. did, didT: how often he has had each kind of hit, and when last. load: what he is about to throw. stun: web in the face: seconds; they come from the side and can be turned round now
+        public float stun, dazed, high; public Opening opening; internal float opened; internal int sides; internal Opening showed; public React react; internal int form, jolts, joltBy; internal float joltT, jolt; internal float ready, quiet, says = -1f, nerves, spookT = -9f; internal int said, spook; internal Vector3 spookBy; internal readonly Vector3[] calm = new Vector3[3]; internal bool calmed; internal readonly int[] did = new int[14]; internal float didT = -99f; internal Thing load; internal bool unseen; public bool parry; internal float parryAt;          // high: his shield is over his head. did, didT: how often he has had each kind of hit, and when last. load: what he is about to throw. stun: web in the face: seconds; they come from the side and can be turned round now
         internal float stride, cool, seen, kicked, stuck; internal bool go; internal Vector3 slot, way, hop; internal int hitBy, chain; internal float late, quick = 1f, rush, slip, pinned, wary; public float jam; internal Vector3 stood;          // way: where he runs. chain: blows still to come. late, quick: this blow held back, or shorter. wary: covers his eyes; jam: his gun does nothing; stood: where your head was when his blade came up
 
         /// act: the big move he is in, how far, which way round, how wide, from where and which way. comes: on his way to you at the end of a web, seconds.
@@ -73,9 +73,9 @@ namespace Duskline
         /// real: what hits you is his hand and what is in it, not a path. stick: where that points; wring: how it turns. trying: this blow can still land.
         public bool real; public Vector3 stick; internal Vector3 wring, point, handWas, tipWas; internal bool trying;
 
-        public Foe(FoeKind k, int n, Vector3 at, float turn)
+        public Foe(FoeKind k, int n, Vector3 at, float turn, float tough = 0f)
         {
-            kind = k; can = Trait.All[(int)k]; id = n; pos = was = floorAt = at; yaw = turn; health = can.health; radius = can.radius; tall = can.tall; heavy = k == FoeKind.Loader; home = at.y;
+            kind = k; can = Trait.All[(int)k]; if (tough > 0f) can.health = tough; id = n; pos = was = floorAt = at; yaw = turn; health = can.health; radius = can.radius; tall = can.tall; heavy = k == FoeKind.Loader; home = at.y;
             gear = k != FoeKind.Runner && k != FoeKind.Drone; fist = fistWas = pos + G.Up;
             if (!Flies) { body = new Flesh { scale = Scale }; stance = new Stance(); stance.Aim(this, 0f, body.goal); body.Place(); }
             fist = fistWas = At(Part.Gear); off = fist - pos;
@@ -121,6 +121,6 @@ namespace Duskline
     /// A ring running out over the ground. Jump.
     public struct Shock { public Vector3 at; public float r; public bool hit; public Foe foe; }
 
-    public enum Hit { Warn, Swing, Shot, Hurt, Dodge, Punch, Clang, Kick, Web, Tie, Yank, Slam, Stuck, Out, Cut, Caught, Slow, Dash, Shock, Grab, Strike, Launch, Finish, Throw, Shoot, Splat, Burst, Lunge, Smash, Ground, Mark, Crit, Counter, Quake, Stun, Drive, Beat, Empty, Pin, Behind, Touch, Zap, Sweep, Vault, Charged, Takedown, Spark, Drawn, Used, Jam, Blast, Aimed, Mix, Spring, Stumble, Cool, Hurl, Return, Live, Freed, Snag, Trip, Clap, Crash, Along, Ending, Big, Off, Next, Flow, Repay }
+    public enum Hit { Warn, Swing, Shot, Hurt, Dodge, Punch, Clang, Kick, Web, Tie, Yank, Slam, Stuck, Out, Cut, Caught, Slow, Dash, Shock, Grab, Strike, Launch, Finish, Throw, Shoot, Splat, Burst, Lunge, Smash, Ground, Mark, Crit, Counter, Quake, Stun, Drive, Beat, Empty, Pin, Behind, Touch, Zap, Sweep, Vault, Charged, Takedown, Spark, Drawn, Used, Jam, Blast, Aimed, Mix, Spring, Stumble, Cool, Hurl, Return, Live, Freed, Snag, Trip, Clap, Crash, Along, Ending, Big, Off, Next, Flow, Repay, Timed }
     public struct Blow { public Hit type; public Vector3 at, way; public float power; public int hand; public Foe foe; public Swing how; }
 }
