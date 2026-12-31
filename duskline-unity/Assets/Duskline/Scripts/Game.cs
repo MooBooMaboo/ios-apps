@@ -704,7 +704,7 @@ namespace Duskline
                 city.world.movers.Step(world, player.pos);
                 if (lesson != null) lesson.Guide(world, player); else player.careful = false;
                 input.pace = player.Holding || dt <= 0f ? 1f : world / dt; player.Step(player.Holding ? dt : world, input);          // hands move in real time, so what they hold does too
-                fight.wits = bout != null || lesson != null && lesson.Real; fight.pure = true; fight.level = lesson != null ? 1 : _level; fight.kit = fight.fists = false; if (brawl) fight.Step(dt, player, input); for (int i = 0; i < 2; i++) { ctl[i].stop = brawl && !who.tilted ? fight.palm[i] - player.pos - input.hands[i].pos : Vector3.zero; ctl[i].twist = brawl && !who.tilted ? fight.twist[i] : Basis.Identity; }
+                fight.wits = bout != null || lesson != null && lesson.Real; fight.flows = fight.wits || lesson?.Now == Skill.Pass; fight.repays = fight.wits || lesson?.Now == Skill.Back; fight.pure = true; fight.level = lesson != null ? 1 : _level; fight.kit = fight.fists = false; if (brawl) fight.Step(dt, player, input); for (int i = 0; i < 2; i++) { ctl[i].stop = brawl && !who.tilted ? fight.palm[i] - player.pos - input.hands[i].pos : Vector3.zero; ctl[i].twist = brawl && !who.tilted ? fight.twist[i] : Basis.Identity; }
                 Trouble(dt); if (bout != null) { BoutEvent e = bout.Update(dt, player.pos); if (bout.street) Justice(e); else Referee(e); }
                 if (lesson != null) School(dt);
                 if (hop && air && player.kicked == Vector3.zero && !TryFlip(Way())) _rollT = 0.6f;          // too late for a flip is just right for a roll
@@ -775,6 +775,10 @@ namespace Duskline
                     case Hit.Along: { float up = Mathf.Round(p * 5f) - 1f; sound.Play("heavy", 0.75f, Pan(h) * 0.3f, 0.95f + 0.09f * up); sound.Play("open", 0.45f, Pan(h) * 0.3f, 1.05f + 0.16f * up); Thump(h, 0.8f + 0.2f * p); Teach(b.how == Swing.Web ? Skill.Call : Skill.Follow); break; }
                     case Hit.Big: sound.Play("slam", Mathf.Min(1f, 0.6f + 0.4f * p), 0f, 1.05f - 0.25f * p); sound.Play("heavy", 1f, 0f, 0.95f - 0.2f * p); Thump(-1, 1f); After(0.07f, () => Buzz(0.5f + 0.3f * p, 120 + (int)(140 * p))); break;
                     case Hit.Ending: sound.Play("heavy", 1f, 0f, 0.78f); sound.Play("slam", 0.8f, 0f, 0.8f); sound.Play("whirl", 0.7f, Pan(h) * 0.3f, 0.75f); sound.Play("slowly", 0.8f); Thump(-1, 1f); After(0.09f, () => Buzz(0.7f, 220)); Teach(Skill.Star); break;
+                    // The sign is on somebody else now: a breath of air that goes his way. He has just missed you: a low bell.
+                    case Hit.Next: { int s = fight.SideOf(b.foe); if (p > 0.5f) { sound.Play("open", 0.8f, 0f, 0.8f); Buzz(0.6f, 70); } else { sound.Play("whirl", 0.35f, fight.Hidden(b.foe) ? s * 0.8f : 0f, 1.7f); if (fight.Hidden(b.foe)) Buzz(s > 0 ? 1 : 0, 0.5f, 60); } break; }
+                    case Hit.Flow: sound.Play("vault", 0.5f + 0.2f * p, 0f, 1f + 0.25f * p); sound.Play("open", 0.5f, 0f, 1.2f + 0.4f * p); Teach(Skill.Pass); break;
+                    case Hit.Repay: sound.Play("heavy", 1f, 0f, 0.88f); sound.Play("slam", 0.5f, 0f, 1.1f); sound.Play("open", 0.7f, 0f, 1.5f); Thump(-1, 1f); Teach(Skill.Back); break;
                     case Hit.Off: sound.Play("grip", 0.5f, Pan(h), 0.7f); for (int k = 0; k < 2; k++) After(k * 0.09f, () => Buzz(h, 0.5f, 35)); break;          // two short ones: the other way
                     case Hit.Mix: sound.Play("open", 0.7f, 0f, 1.3f); Buzz(0.6f, 70); break;
                     case Hit.Spring: sound.Play("vault", 1f); sound.Play("whirl", 0.6f, 0f, 1.1f + 0.08f * fight.hops); Buzz(0.7f, 120); After(0.13f, () => Buzz(0.3f, 160)); break;

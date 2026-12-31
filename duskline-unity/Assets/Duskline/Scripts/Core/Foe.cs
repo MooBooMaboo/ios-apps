@@ -121,6 +121,6 @@ namespace Duskline
     /// A ring running out over the ground. Jump.
     public struct Shock { public Vector3 at; public float r; public bool hit; public Foe foe; }
 
-    public enum Hit { Warn, Swing, Shot, Hurt, Dodge, Punch, Clang, Kick, Web, Tie, Yank, Slam, Stuck, Out, Cut, Caught, Slow, Dash, Shock, Grab, Strike, Launch, Finish, Throw, Shoot, Splat, Burst, Lunge, Smash, Ground, Mark, Crit, Counter, Quake, Stun, Drive, Beat, Empty, Pin, Behind, Touch, Zap, Sweep, Vault, Charged, Takedown, Spark, Drawn, Used, Jam, Blast, Aimed, Mix, Spring, Stumble, Cool, Hurl, Return, Live, Freed, Snag, Trip, Clap, Crash, Along, Ending, Big, Off }
+    public enum Hit { Warn, Swing, Shot, Hurt, Dodge, Punch, Clang, Kick, Web, Tie, Yank, Slam, Stuck, Out, Cut, Caught, Slow, Dash, Shock, Grab, Strike, Launch, Finish, Throw, Shoot, Splat, Burst, Lunge, Smash, Ground, Mark, Crit, Counter, Quake, Stun, Drive, Beat, Empty, Pin, Behind, Touch, Zap, Sweep, Vault, Charged, Takedown, Spark, Drawn, Used, Jam, Blast, Aimed, Mix, Spring, Stumble, Cool, Hurl, Return, Live, Freed, Snag, Trip, Clap, Crash, Along, Ending, Big, Off, Next, Flow, Repay }
     public struct Blow { public Hit type; public Vector3 at, way; public float power; public int hand; public Foe foe; public Swing how; }
 }

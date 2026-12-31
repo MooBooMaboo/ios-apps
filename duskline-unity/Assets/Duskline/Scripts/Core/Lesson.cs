@@ -8,7 +8,7 @@ namespace Duskline
     public enum Skill
     {
         Walk, Jump, Climb, Release, Other, Kickoff, Climbing, Zip, Flip, Dive, Roll, Sling, Trick, Run, Tie, Perch, Reel, Glide, Haul, Flow,          // getting about
-        Lock, Follow, Star, Call, Rise, Dodge, Side, Wrap, Arms, Kick, Throw, Slow,                                                                     // fighting
+        Lock, Follow, Star, Call, Rise, Dodge, Side, Wrap, Arms, Kick, Throw, Slow, Back, Pass,                                                         // fighting
         Big, Gang                                                                                                                                      // for real, with what you have learned
     }
 
@@ -50,6 +50,9 @@ namespace Duskline
             S(Skill.Kick, "Kick", "Another one in your way. Do not even slow down.", "Jump or swing into him, feet first: [jump]", hint: "Run at him, and [jump] when he is two steps away", who: "R", part: "More fighting", from: Stage.Quay),
             S(Skill.Throw, "Throw", "He looks light. Is he light?", "Hold [grab] on him, pull him over, let go in the swing", "Up close, hold [grab], look where to, let go", hint: "Close your hand on his arm, keep it still a moment, then swing him round and let go", who: "R"),
             S(Skill.Slow, "Slow motion", "Too fast for you? Then take your time. No, really.", "Press [slow]", hint: "The bar at the bottom pays for it. Hits and flips fill it", who: "R"),
+
+            S(Skill.Back, "Miss me, hit you", "He swings, he misses, and he stands there like a fool. Say thank you.", "Red on him: lean away. A yellow ring on him? [punch] him, now!", "Red on him: [duck]. A yellow ring on him? [punch] him, now!", hint: "Let his stick go past your head first. Your punch hits harder then, and it heals you", who: "B", times: 2, tune: "JH"),
+            S(Skill.Pass, "From one to the next", "Three of them? Then never stop. The signs know who is next.", "The sign jumps to somebody else: turn to him and swing. You fly there", "The sign jumps to somebody else: look at him and [punch]. You fly there", hint: "Yellow arrows at the edge of your eye? Turn that way, he is waiting for you", who: "RRR", times: 4, tune: "J+J"),
 
             S(Skill.Other, "Swing on", "Three cranes in a row. One hand after the other.", "[web] with one hand, let go, [web] with the other", "Left [web], let go, right [web], let go", "Let go, then the other hand", "Always web the next crane. Throw your arm forward as you let go: faster", Stage.Far, part: "More swinging", from: Stage.Quay),
             S(Skill.Kickoff, "Jump off a wall", "That silo is the way up. Try how it feels first.", "Run at the wall and [jump]. On the wall, [jump] again: off you go", hint: "The first [jump] puts you on the wall, the second one throws you off it"),
@@ -209,16 +212,33 @@ namespace Duskline
             if (Now == Skill.Side && him != null) { _seen = him.mood == Mood.Fight && !f.Hidden(him) ? _seen + dt : 0f; if (!f.Hidden(him) && !him.Attacking) him.cool = Mathf.Max(him.cool, 0.9f); if (_seen > 1.2f) { f.foes.Remove(him); him = null; _gone = 1.2f; _seen = 0f; } }
             // His stick is gone, and you do not have it either: somebody else comes with one.
             if (Now == Skill.Arms && him != null && !him.gear) { _seen = f.hold[0] == null && f.hold[1] == null ? _seen + dt : 0f; if (_seen > 3f) { _seen = 0f; Beaten(f, him); } }
-            if (him == null)
+            int here = 0; foreach (Foe q in f.foes) if (q.mood != Mood.Out && Fits(q)) here++;
+            if (him == null || here < Here.who.Length)
             {
-                _gone += dt; if (_gone < 1.4f) return; _gone = 0f; if (f.foes.Count > 4) f.foes.RemoveAt(0);
-                him = Send(f, kind, Now == Skill.Side ? Beside(you, look) : Spot(f, you, look, Now == Skill.Follow || Now == Skill.Call || Now == Skill.Rise ? 4f : 6f), you); him.cool = 1f;
+                _gone += dt; if (_gone < (here == 0 ? 1.4f : 0.35f)) { if (him == null) return; }
+                else
+                {
+                    _gone = 0f; if (f.foes.Count > 4) f.foes.RemoveAt(0);
+                    him = Send(f, kind, Now == Skill.Side ? Beside(you, look) : Now == Skill.Pass ? Corner(f, you, look, here) : Spot(f, you, look, Now == Skill.Follow || Now == Skill.Call || Now == Skill.Rise ? 4f : 6f), you); him.cool = 1f;
+                }
             }
-            if (him == f.up || him.act != null) return;
-            if (!him.beaten) him.health = Now == Skill.Star ? Mathf.Min(him.health, 10f) : him.can.health;
-            him.still = Now == Skill.Side ? G.Flat(him.pos - you) < 1.6f : !(Now is Skill.Kick or Skill.Throw or Skill.Dodge);
-            him.cool = Now is Skill.Dodge or Skill.Side && since > READ ? Mathf.Min(him.cool, 0.8f) : Mathf.Max(him.cool, 0.5f);          // read the card first
+            foreach (Foe q in f.foes)
+            {
+                if (Here.who.Length == 1 ? q != him : q.mood == Mood.Out || !Fits(q)) continue; if (q == f.up || q.act != null) continue;
+                if (!q.beaten) q.health = Now == Skill.Star ? Mathf.Min(q.health, 10f) : q.can.health;
+                q.still = Now == Skill.Side ? G.Flat(q.pos - you) < 1.6f : !(Now is Skill.Kick or Skill.Throw or Skill.Dodge or Skill.Back or Skill.Pass);
+                q.cool = Now is Skill.Dodge or Skill.Side or Skill.Back && since > READ ? Mathf.Min(q.cool, 0.8f) : Mathf.Max(q.cool, 0.5f);          // read the card first
+            }
         }
+
+        /// Three of them in a ring, with room to fly from one to the next.
+        Vector3 Corner(Fight f, Vector3 you, Vector3 look, int n)
+        {
+            City.Deck d = Deck; Vector3 lo = d.lo + new Vector3(5f, 0, 5f), hi = d.hi - new Vector3(5f, 0, 5f); look.y = 0f; look = G.Norm(look); if (n == 0) _mid = G.Clamp(you + look * 3.2f, lo, hi);
+            for (int q = 0; q < 12; q++) { Vector3 p = _mid + new Basis(G.Up, (n * 4 + (q % 2 == 0 ? q / 2 : -(q + 1) / 2)) * G.Tau / 12f) * new Vector3(0, 0, 2.3f); p.y = d.hi.y; if (Clear(p) && G.Flat(p - you) > 1.2f && !f.foes.Exists(e => e.mood != Mood.Out && G.Flat(e.pos - p) < 2.2f)) return p; }
+            return Spot(f, you, look, 4f);
+        }
+        Vector3 _mid;
 
         /// Just out of sight, first on one side and then on the other.
         Vector3 Beside(Vector3 you, Vector3 look)

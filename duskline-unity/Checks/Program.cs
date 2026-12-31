@@ -480,7 +480,8 @@ static class Program
         if (all || what.Contains("answers")) DusklineChecks.Answers.Run((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("combo")) DusklineChecks.Combos.Run((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("rhythm")) DusklineChecks.Rhythm.Run((ok, what_, more) => Ok(ok, what_, more));
-        if (all || what.Contains("giant")) DusklineChecks.Rhythm.Giant((ok, what_, more) => Ok(ok, what_, more));
+        if (all || what.Contains("flow")) DusklineChecks.Flowing.Run((ok, what_, more) => Ok(ok, what_, more));
+if (all || what.Contains("giant")) DusklineChecks.Rhythm.Giant((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("air")) DusklineChecks.Air.Run((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("crimes")) DusklineChecks.Street.Run((ok, what_, more) => Ok(ok, what_, more));
         if (all || what.Contains("wits")) DusklineChecks.Witty.Run((ok, what_, more) => Ok(ok, what_, more));

@@ -10,7 +10,7 @@ namespace DusklineChecks
     /// Somebody who has played for an hour: sees a warning after a third of a second, moves their head, webs what they cannot punch.
     public class Fighter
     {
-        public readonly Someone p; public int hurt, dodged, punches, webs, blocked; Foe _foe; float _t, _warn = -9, _cd, _side = 1; Foe _by; int _arm; float _jab = -1, _web = -1, _held; Vector3 _last; Part _part; int _mix; float _slip; public int swept, past, took; public int stale; public bool rises, plain;          // rises: up with whoever is on his way up. plain: leaves their things alone
+        public readonly Someone p; public int hurt, dodged, punches, webs, blocked; Foe _foe; float _t, _warn = -9, _cd, _side = 1; Foe _by; int _arm; float _jab = -1, _web = -1, _held; Vector3 _last; Part _part; int _mix; float _slip; public int swept, past, took; public int stale; public int flown; public bool rises, plain;          // rises: up with whoever is on his way up. plain: leaves their things alone
         public Fighter(Someone p) { this.p = p; }
         Game G_ => p.g;
         /// From the city to the play space: what the hands need to do to reach a place.
@@ -24,14 +24,15 @@ namespace DusklineChecks
                 foreach (Foe e in f.foes) { if (e.mood == Mood.Wind && e.t < dt * 1.5f && (_by == null || _by == e || !_by.Attacking)) { _by = e; _warn = _t; _side = -_side; } }
                 if (f.Bag is Foe bag) { p.head = Vector3.MoveTowards(p.head, new Vector3(0, 1.65f, 0), 2 * dt); p.left = Vector2.zero; _swing.Clear(); _jab = _web = -1; int a = (int)(_t / 0.15f) % 2; for (int k = 0; k < 2; k++) { Vector3 sh = new Vector3(k == 0 ? -0.18f : 0.18f, 1.42f, 0); p.hand[k] = Vector3.MoveTowards(p.hand[k], k == a ? sh + G.Limit(Local(bag.At(Part.Head)) - sh, 0.62f) : Someone.Ready(k), 5 * dt); p.trigger[k] = p.grip[k] = true; } return; }          // wrapped up: both fists, as fast as they go
                 if (_foe == null || !f.foes.Contains(_foe) || _foe.mood == Mood.Out || !_foe.Up && f.foes.Any(e => e.Up) || _cd < -3) { _foe = f.foes.Where(e => e.mood != Mood.Out).OrderBy(e => G.Dist(e.pos, sw.pos) + (e.Up ? 0 : 30) + (e.open > 0 ? -5 : 0) + (e.kind == FoeKind.Loader ? 6 : 0)).FirstOrDefault(); if (_cd < -3) _cd = 0; }
-                if (_foe == null) { Rest(dt); return; }
+                if (_foe == null) { Rest(dt); return; } if (f.To is Foe on && on != _foe && _swing.Count == 0 && _web < 0) { _foe = on; _jab = -1; }          // the sign is on somebody else: after it
                 // Somebody comes from the side: arm out that way.
                 Vector3 Low(float x, float y, float z) => new Vector3(x, y, z); Foe blue = f.foes.Find(e => e.parry);
                 if (blue != null && _by == blue && _t - _warn > 0.3f && _swing.Count == 0) { int s = f.SideOf(blue); Vector3 l = p.hand[0], r = p.hand[1], to = Low(s * 0.62f, 1.4f, 0.12f); _swing.Enqueue((s < 0 ? to : l, s > 0 ? to : r, 5.5f)); _swing.Enqueue((Someone.Ready(0), Someone.Ready(1), 3)); _swingT = 0; _web = _jab = -1; }
                 Foe t = _foe; Vector3 d = t.pos - sw.pos; float far = G.Flat(d);
                 // Swinging there is the swing checks' job: here they are simply on the next roof.
                 _held = far > 1.4f && G.Dist(sw.pos, _last) < 0.02f ? _held + dt : MathF.Max(0, _held - dt); _last = sw.pos;          // stuck behind something: anybody would walk round it
-                if (!t.Flies && (far > 26 || MathF.Abs(d.y) > 2.5f || d.y > 1.4f && !sw.grounded && f.up == null || _held > 6) && t.Up) { Vector3 back = G.Norm(new Vector3(-d.x, 0, -d.z)); foreach (float r in new[] { 2.5f, 1.8f, 1.2f, 2.4f, 3.6f, 4.8f, 6f }) { Vector3 at = t.pos + new Basis(G.Up, r) * back * MathF.Min(r, 1.8f); if (MathF.Abs(G_.city.world.FloorBelow(at + G.Up) - t.pos.y) < 0.1f && !G_.city.world.Raycast(at + G.Up, G.Norm(t.pos - at), G.Dist(t.pos, at))) { sw.Teleport(at + G.Up * 0.02f); _held = 0; break; } } }
+                _over = d.y < -1.2f && far < 4 && f.up == null && sw.dash <= 0 ? _over + dt : 0;          // on top of something with all of them below: anybody would climb down again
+                if (!t.Flies && (far > 26 || _over > 3 || MathF.Abs(d.y) > 2.5f || d.y > 1.4f && !sw.grounded && f.up == null || _held > 6) && t.Up) { Vector3 back = G.Norm(new Vector3(-d.x, 0, -d.z)); foreach (float r in new[] { 2.5f, 1.8f, 1.2f, 2.4f, 3.6f, 4.8f, 6f }) { Vector3 at = t.pos + new Basis(G.Up, r) * back * MathF.Min(r, 1.8f); if (MathF.Abs(G_.city.world.FloorBelow(at + G.Up) - t.pos.y) < 0.1f && !G_.city.world.Raycast(at + G.Up, G.Norm(t.pos - at), G.Dist(t.pos, at))) { sw.Teleport(at + G.Up * 0.02f); _held = _over = 0; break; } } }
                 float want = MathF.Atan2(-d.x, -d.z), by = MathF.IEEERemainder(want - G_.yaw, MathF.PI * 2); G_.yaw += Math.Clamp(by, -4 * dt, 4 * dt);
 
                 // Dodge: down for a blade, a jump for the ground, otherwise a step of the head to the side.
@@ -53,6 +54,7 @@ namespace DusklineChecks
                 if (!f.pure && calm && f.tempo.Full && f.spark == 0 && Environment.GetEnvironmentVariable("PLAIN") == null) { _swing.Enqueue((W(-0.25f, 1.3f, 0.35f), W(0.25f, 1.3f, 0.35f), 3)); _swing.Enqueue((W(-0.04f, 1.3f, 0.35f), W(0.04f, 1.3f, 0.35f), 3)); _swing.Enqueue((Someone.Ready(0), Someone.Ready(1), 3)); _swingT = 0; return; }
                 if (calm && guard && t.kind != FoeKind.Baton && far < reach + 0.5f && !(t.heavy && t.wary > 0)) { if (t.Attacking) return; _swing.Enqueue((Someone.Ready(0), W(0.38f, 1.4f, 0.45f), 3)); _swing.Enqueue((Someone.Ready(0), W(-0.35f, 1.45f, 0.5f), 4.5f)); _swing.Enqueue((Someone.Ready(0), Someone.Ready(1), 3)); _swingT = 0; swept++; return; }
                 if (f.next == Swing.Web && f.Cue is Foe off && _cd <= 0 && _swing.Count == 0) { _jab = -1; Vector3 from = p.hand[1]; p.aim[1] = (Local(off.At(Part.Body)) - from).normalized; _pull += dt; p.trigger[1] = _pull > 0.12f; return; } if (_pull > 0) { _pull = 0; p.trigger[1] = false; p.aim[1] = Vector3.forward; }
+                if (f.To == t && far > reach + 0.35f && f.near && f.locked == t && _cd <= 0 && f.ask > 0.25f && MathF.Abs(by) < 0.25f) { _jab = -1; Vector3 up = new Vector3(0, 1.4f, 0), to = Local(f.Front(t, !f.low)) - up; Follow(f.next == Swing.Last ? Swing.Jab : f.next, up + G.Limit(to, 0.6f)); punches++; flown++; return; }
                 if (f.Cue == t && f.next != Swing.Jab && _jab < 0 && _cd <= 0 && far < reach + 0.35f && MathF.Abs(by) < 0.35f) { Follow(f.next == Swing.Last ? Combos.Mix(_mix++) : f.next, Local(f.Front(t, !f.low))); punches++; return; }
                 if (!f.pure && _jab < 0 && _cd <= 0 && far < reach + 0.35f && t.Up && !t.Flies && !danger && MathF.Abs(by) < 0.35f) { Follow(Combos.Mix(_mix++), Local(f.Front(t, !t.heavy))); punches++; return; }
                 if (_jab < 0 && _cd <= 0 && far < reach + 0.35f && !t.Flies && (!danger || t.open > 0 || f.pure) && MathF.Abs(by) < 0.5f) { _jab = 0; _arm = 1 - _arm; punches++; }
@@ -63,7 +65,7 @@ namespace DusklineChecks
         void Rest(float dt) { for (int k = 0; k < 2; k++) { p.hand[k] = Vector3.MoveTowards(p.hand[k], Someone.Ready(k), 3 * dt); p.trigger[k] = p.grip[k] = false; } p.a = false; p.left = Vector2.zero; p.head = Vector3.MoveTowards(p.head, new Vector3(0, 1.65f, 0), 2 * dt); _swing.Clear(); _jab = _web = -1; _by = null; }
 
         /// A swing, drawn back and through.
-        float _pull; readonly Queue<(Vector3 l, Vector3 r, float speed)> _swing = new Queue<(Vector3, Vector3, float)>(); float _swingT;
+        float _pull, _over; readonly Queue<(Vector3 l, Vector3 r, float speed)> _swing = new Queue<(Vector3, Vector3, float)>(); float _swingT;
         void Follow(Swing s, Vector3 ring)
         {
             Vector3 l = Someone.Ready(0), r = Someone.Ready(1), h = new Vector3(p.head.x, 0, 0); void To(Vector3 a, Vector3 b, float v) => _swing.Enqueue((a + h, b + h, v)); Vector3 V(float x, float y, float z) => new Vector3(x, y, z);

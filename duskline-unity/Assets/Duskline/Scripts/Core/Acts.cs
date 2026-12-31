@@ -272,7 +272,7 @@ namespace Duskline
         void Begin(Foe f, Act a, Vector3 hips, float floor, Vector3 way, float side, float wide, Swinger p)
         {
             Drop(f); for (int i = 0; i < 2; i++) { f.body.held[i] = -1; if (grip[i] == f) grip[i] = null; } if (f == up) { up = null; p.hover = 0.2f; } f.act = a; f.bagged = 0; f.bagT = f.arm = 0f; f.sway = f.swayV = Vector2.zero; if (a.stays || a.bag > 0f) _shown = f; f.actT = 0f; f.actSide = side; f.actK = wide; f.actAt = new Vector3(hips.x, floor, hips.z); f.actY = hips.y; f.actWay = way; f.actBy = p; f.actFrom ??= new Vector3[Flesh.N]; f.body.p.CopyTo(f.actFrom, 0);
-            f.bound = f.stun = f.juggle = f.comes = 0f; f.tied = false; f.hot = f.smash = false; f.vel = Vector3.zero; f.Turn(Mood.Out); _gap = Mathf.Max(_gap, a.length * 0.6f); _safe = Mathf.Max(_safe, a.length * 0.7f); trace?.Invoke($"big move: {a.name}, {wide:0.00} wide");
+            f.bound = f.stun = f.juggle = f.comes = 0f; f.tied = false; f.hot = f.smash = false; f.vel = Vector3.zero; f.Turn(Mood.Out); _gap = Mathf.Max(_gap, a.length * (wits && level > 0 ? 0.3f : 0.6f)); _safe = Mathf.Max(_safe, a.length * 0.7f); trace?.Invoke($"big move: {a.name}, {wide:0.00} wide");
         }
 
         /// One frame. Your time, not theirs: how slow it is, is part of the move.

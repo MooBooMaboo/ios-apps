@@ -280,6 +280,19 @@ namespace Duskline
             Flat(_stroke, c - d * 0.012f + to * (0.02f * l), lay, l * 1.13f, Ink, 1f, 0f, 1.25f); Flat(_stroke, c, lay, l, Amber, 1f); Flat(_stroke, c + d * 0.012f + to * (0.10f * l), lay, l * 0.72f, Bone, 1f, 0f, 0.62f);
             Light(_soft, c + d * 0.024f + to * (l * (1.9f * run - 1f)), Laid(to, d), new Vector3(l * 0.26f, 0.0001f, l * 0.26f), Hot, 1.3f * Mathf.Sin(run * Mathf.PI), 3f);
         }
+        /// Off it goes to the next one: a spark flies over to him, and you look where it goes. Is he out of your sight, then yellow arrows at the edge of your eye say which way to turn.
+        void Leads(Fight fight, float dt, Vector3 eye, float now)
+        {
+            for (int k = _jumps.Count - 1; k >= 0; k--)
+            {
+                (Vector3 from, Foe foe, float t) s = _jumps[k]; float was = s.t; s.t += dt / 0.26f; if (s.t >= 1f || !s.foe.Up) { _jumps.RemoveAt(k); continue; } _jumps[k] = s;
+                Vector3 to = fight.Front(s.foe, true); Vector3 At(float q) => G.Lerp(s.from, to, G.Smooth(0f, 1f, q)) + G.Up * (0.22f * Mathf.Sin(Mathf.Clamp01(q) * Mathf.PI)); Vector3 p = Clear(At(s.t), eye), d = G.Norm(eye - p), x = G.Norm(G.Cross(G.Up, d)); float size = 0.055f * Mathf.Clamp(G.Dist(p, eye), 0.8f, 3f); Quaternion turn = Laid(x * Mathf.Cos(now * 9f) + G.Cross(d, x) * Mathf.Sin(now * 9f), d);
+                Flat(_nova, p, turn, size * 1.25f, Ink, 1f); Flat(_nova, p + d * 0.006f, turn, size, Amber, 1f); Flat(_nova, p + d * 0.012f, turn, size * 0.5f, Bone, 1f); for (int n = 0; n < 5; n++) Streak(Clear(At(s.t - 0.09f * (n + 1)), eye), Clear(At(s.t - 0.09f * n), eye), size * (0.34f - 0.06f * n), Hot, 0.9f - 0.16f * n);
+            }
+            Foe f = fight.To; if (f == null || fight.ask < 0.10f) return; Vector3 look = Flat(fight.Look), way = new Vector3(-look.z, 0, look.x) * fight.SideOf(f); float ahead = G.Dot(Flat(f.Middle - eye), look); if (ahead > 0.72f) return;
+            Vector3 at = eye + look * 0.80f + way * 0.36f + G.Up * 0.02f; Arrows(at, way - look * 0.35f, eye, now, 0.075f, Amber, Glare, Mathf.Clamp01((0.72f - ahead) * 8f));
+        }
+        readonly List<(Vector3 from, Foe foe, float t)> _jumps = new List<(Vector3, Foe, float)>();
         static readonly Vector4 Ink = new Vector4(0.012f, 0.008f, 0.030f, 1), Scarlet = new Vector4(0.95f, 0.05f, 0.07f, 1), Bone = new Vector4(1f, 0.95f, 0.78f, 1), Azure = new Vector4(0.05f, 0.35f, 1f, 1);
 
         /// A blow out of a comic: black, a colour, a lighter one and white, with points all round. It stands behind him, so it frames him and never hides him, and goes where he goes.
@@ -362,6 +375,9 @@ namespace Duskline
                 case Duskline.Hit.Along: Pow(b.foe, b.at, (0.24f + 0.10f * b.power) * (1f + 0.4f * _heat), 0); _flash.Add((b.at, 0f, 0.035f, false)); Burst(b, 6 + (int)(8f * _heat), 3.5f + 2f * _heat, Gold); break;
                 case Duskline.Hit.Ending: Pow(b.foe, b.foe.Middle, 0.95f + 0.25f * _heat, 1); _flash.Add((b.at, 0f, 0.05f, false)); Burst(b, 16, 6.5f, Gold); _waves.Add((b.foe.pos + G.Up * 0.06f, 0f, 2.6f)); break;
                 case Duskline.Hit.Big: if (b.hand < 0) { _pows.Add((null, b.at - G.Up * 0.15f, 0f, 1.25f * b.power, 3, _nth++ % 3)); Pow(null, b.at + G.Up * 0.35f, 0.90f * b.power, 1); _waves.Add((b.at - G.Up * 0.12f, 0f, 4f * b.power)); } else Pow(b.foe, b.at, 1.15f * b.power, 1); _flash.Add((b.at, 0f, 0.05f, false)); Burst(b, 18, 6f + 2f * b.power, Gold); break;
+                case Duskline.Hit.Next: _jumps.Add((b.at, b.foe, 0f)); break;
+                case Duskline.Hit.Flow: _waves.Add((b.foe.pos + G.Up * 0.06f, 0f, 1.6f + 0.8f * b.power)); break;
+                case Duskline.Hit.Repay: Pow(b.foe, b.at, 0.62f, 1); _flash.Add((b.at, 0f, 0.05f, false)); _sparks.Add((b.at, 0f, 0.5f, Gold)); Burst(b, 14, 5.5f, Gold); break;
                 case Duskline.Hit.Lunge: if (b.way != Vector3.zero) Rush(_eye, b.at); break;
                 case Duskline.Hit.Zap: _volts.Add((b.at, b.at - G.Norm(b.way) * 0.7f, 0f)); _volts.Add((b.at, b.at - G.Norm(b.way) * 0.6f + G.Up * 0.2f, -0.2f)); _sparks.Add((b.at, 0f, 0.45f, Volt)); Burst(b, 12, 4f, Volt); break;
                 case Duskline.Hit.Spark: if (b.way != Vector3.zero) for (int k = 0; k < 2; k++) _volts.Add((b.at, b.at + b.way, -0.15f * k)); _sparks.Add((b.at, 0f, 0.22f, Volt)); break;
@@ -514,7 +530,7 @@ namespace Duskline
             if (fight.lamp != null) { Vector3 from = fight.lamp.At(Part.Head) + fight.lamp.Ahead * 0.15f, to = eye - G.Up * 0.35f; to += G.Norm(from - to) * 2.2f; Streak(from, to, 0.07f, Hot, 0.05f); Streak(from, to, 0.02f, Hot, 0.12f);          // stops short of you, so it does not fill your view
                  Light(_ball, from, Quaternion.identity, Vector3.one * 0.06f, Hot, 1.6f); }
             for (int i = 0; i < 2; i++) if (fight.live[i] > 0f) { Vector3 a = fight.spill[i], b = G.Lerp(a, fight.palm[i], fight.live[i]); Bolt(a, b, 0.012f, 1.8f); Light(_ball, b, Quaternion.identity, Vector3.one * (0.05f + 0.02f * (float)_r.Next()), Volt, 1.8f); }
-            Trails(fight, dt, eye); Pows(dt, eye); if (fight.pure) { Next(fight, eye); Lifts(fight, eye); Sense(fight, eye, now); }
+            Trails(fight, dt, eye); Pows(dt, eye); if (fight.pure) { Next(fight, eye); Leads(fight, dt, eye, now); Lifts(fight, eye); Sense(fight, eye, now); }
             for (int k = _rush.Count - 1; k >= 0; k--) { (Vector3 a, Vector3 b, float t) s = _rush[k]; s.t += dt * 3.2f; if (s.t >= 1f) { _rush.RemoveAt(k); continue; } _rush[k] = s; Streak(s.a, s.b, 0.007f, Silk, 0.55f * (1f - s.t)); }
             if (fight.pure) foreach (Foe f in fight.foes) if (f.hot && f.mood == Mood.Air && f.body != null) { Vector3 u = f.body.Vel; float l = G.Len(u); if (l > 2.2f) for (int k = 0; k < 4; k++) { Vector3 p = f.body.p[k < 2 ? Flesh.SHO + k : Flesh.HIP + k - 2]; Streak(p - u * 0.13f, p, 0.012f, Bone, 0.5f * Mathf.Clamp01((l - 2.2f) / 2f)); } }          // whoever you sent off draws lines behind him
             if (fight.drill) foreach (Foe f in fight.foes) if (f.parry)

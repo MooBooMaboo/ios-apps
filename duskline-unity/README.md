@@ -67,7 +67,9 @@ Let go on the way up. Flips make some people queasy in VR: the menu has **Flips:
 
 It is a fist fight on top of physics: everybody is all body and weight, and your fists do damage by how fast they really move.
 
-- Punch at somebody a few steps away and you fly at them. After the first hit he shows where the next one goes. A yellow ring is straight in, an arrow is a swing that way, two rings are both fists, a white web is one web. Go along with it and he cannot stop you. There are more than fifty such combos, on the ground, in the air and for the big one.
+- Punch at somebody a few steps away and you fly at them. After the first hit he shows where the next one goes. A yellow ring is straight in, an arrow is a swing that way, two rings are both fists, a white web is one web. Go along with it and he cannot stop you. There are more than eighty such combos, on the ground, in the air and for the big one.
+- Many combos do not stay with one man. The sign jumps to somebody else: turn to him, swing, and you fly there. Yellow arrows at the edge of your eye show which way to turn. After a big move the next man often has his sign already, and your combo goes on.
+- Get out of the way of a blow and the sign is on whoever missed you. Any punch will do, it hits harder, and it gives you some health back.
 - When he is nearly done he shows a star. That hit is a big move, and there are many of them. If your web wraps him up, punch his face as fast as you can. The last one standing gets a special ending.
 - Going up is your choice: green arrows over his head, and A or X takes you up with him.
 - Red lines beside his head: he is coming at you, so move. Lean, duck or step away. Empty hands stop nothing.
@@ -75,9 +77,10 @@ It is a fist fight on top of physics: everybody is all body and weight, and your
 - Trigger: web on a weapon. Grip: it flies into your hand. It is good for one throw, one hit or one block, then it is gone.
 - The big one is hit in the belly. His helmet comes off first, then he goes down on his knees, and he has endings of his own. His arm comes round: duck. Both fists up: jump.
 - Drones drop when the last of the men who fly them is down.
+- On normal and hard up to three of them come at once, the next wave does not wait for the last man, and your health comes back slowly. Get up somewhere they cannot reach and they throw things. Easy is gentler.
 - Nobody dies. Whoever goes over an edge is caught by a line.
 
-`Scripts/Core/Flesh.cs` is the body, `Fight.cs` the rules and `Bouts.cs` the five places and who comes.
+`Scripts/Core/Flesh.cs` is the body, `Fight.cs` the rules, `Combo.cs` and `Flow.cs` the combos, and `Bouts.cs` the five places and who comes.
 
 ## Your own music
 

@@ -16,7 +16,7 @@ namespace Duskline
 
         void ClearAir()
         {
-            hops = 0; high = false; lamp = drags = _hit = _risen = _pairA = _pairB = null; _hitAt = _risenAt = -9f; _spring = _cold = _noFeet = _litT = _inT = 0f; _ate = _hung = _claps = false; tempo.free = 0f; for (int i = 0; i < 2; i++) live[i] = _snip[i] = _hold[i] = 0f;
+            hops = 0; high = false; _above = 0f; lamp = drags = _hit = _risen = _pairA = _pairB = null; _hitAt = _risenAt = -9f; _spring = _cold = _noFeet = _litT = _inT = 0f; _ate = _hung = _claps = false; tempo.free = 0f; for (int i = 0; i < 2; i++) live[i] = _snip[i] = _hold[i] = 0f;
         }
 
         // --- A or X: up ------------------------------------------------------------------------------------------------------
@@ -60,6 +60,7 @@ namespace Duskline
 
         void Heat(float dt, Swinger p)
         {
+            Perch(dt);
             bool touch = p.grounded && p.dash <= 0f || p.Holding || p.perch != null || p.wallRun != Vector3.zero; _cold = touch ? _cold + dt : 0f; if (hops > 0 && _cold > (p.grounded ? 0.3f : 0.05f)) { if (hops >= THROWS) Tell(Hit.Cool, head, 1f); hops = 0; }
             high = !touch && p.pos.y - world.FloorBelow(p.pos + G.Up * 0.3f) > 0.4f; _vel = p.vel; _noFeet -= dt;
             if (_spring > 0f && _hit != null && _hitAt >= _springAt) Spring(_hit, p);          // pressed before it landed, and now it has
@@ -71,7 +72,14 @@ namespace Duskline
         /// One or two hops and they only stare. After that whoever has nothing in his hands finds something to throw.
         bool Stares => high && hops > 0 && hops < THROWS;
         public bool hurls;                                    // in the training: they throw without that
-        bool Throws(Foe f) => (high && hops >= THROWS || hurls) && !f.heavy && !f.Flies && (!f.gear || f.kind == FoeKind.Runner);
+        bool Throws(Foe f) => (high && hops >= THROWS || hurls || Perched) && !f.heavy && !f.Flies && (!f.gear || f.kind == FoeKind.Runner);
+        /// On top of something, or hanging off its side, where nobody's fists get to you: good for a breather, and no more. After that they step back and throw. In real fights, and not on easy.
+        bool Perched => _above > BREATHER; float _above; const float BREATHER = 2.5f;
+        void Perch(float dt)
+        {
+            bool over = false; if (wits && level > 0 && up == null && !lost) foreach (Foe f in foes) { if (!f.Up || f.Flies || Shoots(f) || G.Flat(f.Middle - head) > 9f) continue; if (_posWas.y - f.pos.y < 1f || _posWas.y - f.pos.y > 7f) { over = false; break; } over = true; }
+            _above = over ? _above + dt : 0f;
+        }
         static bool Flings(Foe f) => f.move == Move.Shoot || f.move == Move.Toss;
 
         /// A brick or a bottle, up behind the shoulder. You can see it, and you can web it.

@@ -177,22 +177,28 @@ namespace Duskline
         void Next(Vector3 you)
         {
             wave++; _fight.final = wave + 1 >= plan.waves.Length; _rest = 0f; int nest = wave; if (G.Dist(you, _mid) > 30f) you = start.pos;       // down in the street: they wait where it began
-            foreach (char k in plan.waves[wave])
+            foreach (char k in Who(wave))
             {
                 FoeKind kind = Kind(k);
-                if (kind == FoeKind.Spotter) { (Vector3 at, float yaw) n = _nests[nest++ % _nests.Count]; _fight.Add(kind, n.at, n.yaw); continue; }
+                if (kind == FoeKind.Spotter) { for (int q = 0; q < _nests.Count && _fight.foes.Exists(f => f.mood != Mood.Out && G.Dist(f.pos, _nests[nest % _nests.Count].at) < 3f); q++) nest++; (Vector3 at, float yaw) n = _nests[nest++ % _nests.Count]; _fight.Add(kind, n.at, n.yaw); continue; }
                 Vector3 p = Pick(kind == FoeKind.Gunner ? 9f : 7f, you, 0f);
                 if (kind == FoeKind.Drone) p += G.Up * 6f;
                 Vector3 d = you - p; Foe f = _fight.Add(kind, p, Mathf.Atan2(-d.x, -d.z)); if (!street || wave > 0) f.Turn(Mood.Fight); else f.yaw += _turn * 2.1f;          // out in the city they are busy with something else until they see you
             }
         }
 
+        /// Who comes. One more than on easy with every wave but the first; on hard with that one too. And where the others only shoot from far away, two who come for you.
+        string Who(int n) => plan.waves[n] + (_fight.level == 0 ? "" : plan.place == Place.Roofs ? "RB" : _fight.level == 2 || n > 0 ? "R" : "");
+
+        /// The next ones do not wait for the last of these: you are never alone with one of them, and there is always somebody to go on with. Not on easy, and not while the big one is still up.
+        bool Soon => _fight.level > 0 && wave + 1 < plan.waves.Length && _fight.Left == 1 && !_fight.foes.Exists(f => f.heavy && (f.mood != Mood.Out || f.act != null));
+
         public BoutEvent Update(float dt, Vector3 you)
         {
             if (_over) return BoutEvent.None;
             if (_fight.lost) { _over = true; return BoutEvent.Lost; }
-            time += dt; if (_fight.Left > 0) { _rest = 0f; return BoutEvent.None; }
-            _rest += dt; if (_rest < 1.4f) return BoutEvent.None;
+            time += dt; bool soon = Soon; if (_fight.Left > 0 && !soon) { _rest = 0f; return BoutEvent.None; }
+            _rest += dt; if (_rest < (soon ? 0.6f : 1.4f)) return BoutEvent.None;
             if (wave + 1 < plan.waves.Length) { _fight.foes.RemoveAll(f => f.mood == Mood.Out && f.act == null && G.Dist(f.pos, you) > 4f && _fight.foes.Count > 6); Next(you); return BoutEvent.Wave; }
             _over = true; return BoutEvent.Won;
         }

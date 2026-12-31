@@ -108,6 +108,7 @@ namespace Duskline
             if (f.heavy) { int rage = Rage(f); f.quick = 1f - 0.10f * rage; if (Charges(f, far)) { f.move = Move.Charge; return; } f.chain = _r.Next() < 0.35 + 0.3 * rage ? 1 + (rage == 2 && _r.Next() < 0.5 ? 1 : 0) : 0; return; }
             if (Shoots(f)) return;
             if (_r.Next() < 0.35) f.late = 0.15f + 0.30f * (float)_r.Next(); if (f.kind == FoeKind.Cutter && f.gear && _r.Next() < 0.4) f.chain = 1;
+            if ((f.kind == FoeKind.Runner || f.kind == FoeKind.Baton) && level > 0 && _r.Next() < (level == 2 ? 0.45 : 0.28)) f.chain = 1;          // a one-two
         }
     }
 }

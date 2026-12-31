@@ -149,13 +149,13 @@ namespace DusklineChecks
                 }
                 case Skill.Slow: p.b = true; p.Go(0.1f); p.b = false; p.Go(0.3f); break;
                 // The fights: somebody who has played for an hour, or at a keyboard whatever the sign says.
-                case Skill.Follow: case Skill.Star: case Skill.Call: case Skill.Rise: case Skill.Big: case Skill.Gang:
+                case Skill.Follow: case Skill.Star: case Skill.Call: case Skill.Rise: case Skill.Pass: case Skill.Big: case Skill.Gang:
                 {
-                    if (!Desk) { var him = new Fighter(p) { rises = l.Now == Skill.Rise, plain = l.Now == Skill.Rise || l.Now == Skill.Follow }; for (int k = 0; k < (l.Real ? 60 : 25) && !On(step); k++) him.Fight(1); break; }
+                    if (!Desk) { var him = new Fighter(p) { rises = l.Now == Skill.Rise, plain = l.Now == Skill.Rise || l.Now == Skill.Follow || l.Now == Skill.Pass }; for (int k = 0; k < (l.Real ? 60 : 25) && !On(step); k++) him.Fight(1); break; }
                     for (int k = 0; k < (l.Real ? 160 : 25) && !On(step); k++)
                     {
-                        Foe q = f.up ?? f.foes.LastOrDefault(e => e.mood != Mood.Out && !e.beaten && e.rise >= 1 && e.act == null); if (q == null || f.Bag != null) { if (f.Bag != null) Key(v => p.i.punch = v, 0.05f); else p.Go(0.3f); continue; }
-                        if (f.up == null && (G.Flat(q.pos - sw.pos) > 1.6f || !q.Up)) Face(q, q.heavy ? 1.2f : 0.9f); if (q.Attacking && q.heavy) { p.i.crouch = true; p.Go(0.9f); p.i.crouch = false; }
+                        Foe q = f.up ?? f.To ?? f.foes.LastOrDefault(e => e.mood != Mood.Out && !e.beaten && e.rise >= 1 && e.act == null); if (q == null || f.Bag != null) { if (f.Bag != null) Key(v => p.i.punch = v, 0.05f); else p.Go(0.3f); continue; }
+                        if (q == f.To) { Vector3 d = q.pos - sw.pos; g.yaw = MathF.Atan2(-d.x, -d.z); p.Go(0.3f); } else if (f.up == null && (G.Flat(q.pos - sw.pos) > 1.6f || !q.Up)) Face(q, q.heavy ? 1.2f : 0.9f); if (q.Attacking && q.heavy) { p.i.crouch = true; p.Go(0.9f); p.i.crouch = false; }
                         if (f.next == Swing.Web) { Foe w = f.Cue ?? q; p.Point(1, w.Middle); p.Go(0.1f); p.Point(1, w.Middle); p.trigger[1] = true; p.Go(0.3f); p.trigger[1] = false; p.Go(0.3f); continue; }
                         Asked(q, f.next == Swing.Last ? Swing.Any : f.next, k % 2); if (f.Riding != null && l.Now == Skill.Rise) { p.a = true; p.Go(0.1f); p.a = false; p.Go(0.5f); }
                     }
@@ -169,6 +169,15 @@ namespace DusklineChecks
                     p.grip[1] = false; p.Go(1); p.hand[1] = Someone.Ready(1); break;
                 }
                 case Skill.Dodge: { Foe q = Him(); if (q == null) break; Till(3, () => q.Up && q.rise >= 1); Face(q, 1.5f); p.look = Vector3.forward; float t0 = 9; Till(9, () => On(step) || q.mood == Mood.Out, _ => { t0 = q.Attacking ? q.mood == Mood.Wind && q.t < 0.02f ? 0 : t0 + 1 / p.hz : 0; bool now = q.Attacking && t0 > 0.3f; if (Desk) p.i.crouch = now; else p.head = Vector3.MoveTowards(p.head, now ? V(0.30f, 1.05f, 0.05f) : V(0, 1.65f, 0), 2f / p.hz); }); p.i.crouch = false; break; }
+                case Skill.Back:
+                {
+                    for (int k = 0; k < 3 && !On(step); k++)
+                    {
+                        Foe q = Him(); if (q == null) break; Till(3, () => q.Up && q.rise >= 1); Face(q, 1.5f); p.look = Vector3.forward; float t0 = 9; Till(9, () => f.To == q || On(step) || q.mood == Mood.Out, _ => { t0 = q.Attacking ? q.mood == Mood.Wind && q.t < 0.02f ? 0 : t0 + 1 / p.hz : 0; bool now = q.Attacking && t0 > 0.3f; if (Desk) p.i.crouch = now; else p.head = Vector3.MoveTowards(p.head, now ? V(0.30f, 1.05f, 0.05f) : V(0, 1.65f, 0), 2f / p.hz); });
+                        p.i.crouch = false; if (f.To != q) continue; Till(0.35f, () => false, _ => p.head = Vector3.MoveTowards(p.head, V(0, 1.65f, 0), 2.2f / p.hz)); Asked(q, f.next == Swing.Last ? Swing.Any : f.next, 1); p.Go(0.3f);
+                    }
+                    break;
+                }
                 case Skill.Side: { Foe q = null; if (Till(8, () => (q = f.foes.LastOrDefault(e => e.parry)) != null) == false || q == null) break; p.Go(0.3f); if (Desk) { Key(v => p.i.punch = v); p.Go(0.8f); break; } int s = f.SideOf(q), k = s > 0 ? 1 : 0; Move(k, V(s * 0.62f, 1.4f, 0.12f), 5f); p.Go(0.8f); break; }
                 case Skill.Wrap: { Foe q = Him(); Till(3, () => q.Up && q.rise >= 1); Face(q, 4); Tap(() => q.At(Part.Body), 6); break; }
             }
