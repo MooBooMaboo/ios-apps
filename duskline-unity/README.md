@@ -21,21 +21,69 @@ If a set up step fails, the Console says which one. **Duskline > Set up again** 
 
 With Quest Link or Air Link running, and the Meta app set as the active OpenXR runtime, pressing Play in Unity shows the game in the headset without building anything.
 
+## The first time you play
+
+The game opens on a roof over the city, by a neon sign with the main menu in it: **Play**, **Tutorial**, **Fights**, **Routes**, **Settings** and **Quit**. The menu button takes you back there at any time, through **Main menu**.
+
+The first time, Play asks for your comfort settings and then starts the tutorial, on the roofs along an old harbour across the water from the city. It is fifteen short steps in four parts: get moving, fists and webs, they hit back, and the real thing. A card in front of you says what to do and with which button, and a little hero beside it makes the move until you have made it yourself. Whoever you practise on shows only the signs that step is about. Miss a jump and you are back on the last roof. You can skip a step, or leave.
+
+**Tutorial** in the main menu starts at any part. The last four parts there are extra: more moves for whoever wants them.
+
+The game saves by itself: how far you got in the tutorial, your best times and your settings. Stop half way and Play turns into **Continue**. Once the tutorial is finished or skipped, Play goes straight to the city. `Core/Lobby.cs` is the roof, `Game.Title` the menu.
+
 ## Controls
 
 | | Quest | PC |
 |---|---|---|
 | Throw a line | Trigger | Left / right mouse button |
-| Reel in | Grip while a line is out | Shift or E |
+| Reel in | Grip while a line is out | Shift |
+| Web zip: shoot forward along your line | Yank your arm back really hard | Q |
+| Leave a line behind, to hang from or slide on | Hold A while you are on it | F while you hold it |
+| Perch on a ledge or a line, both hands free | Hold it and crouch | Come down on it holding Ctrl |
+| Punch, from a few steps away too | Swing your fist at somebody: straight, round, up or down | E, with A, D or S held for round and down |
+| Uppercut | Swing your fist up | Shift + E |
+| Go up with him | A or X while there are green arrows over his head | Space |
+| Take a weapon | Web on it, then grip. Let go in the swing to throw it | A line on it, Shift. Let go to throw |
+| Bring somebody to you | Web on them, yank that arm | A line on them, Q |
+| Web shot: three hold somebody fast | Press the grip twice, quickly, then go on pressing | Shift twice, quickly |
+| Slow motion | B on the right hand | R |
+| Grab somebody, then throw them | Grip near an arm, a leg or the body, let go as you swing | Hold X, let go to throw |
 | Grab, climb, vault | Grip near anything solid | automatic when you run at it |
 | Move | Left stick | WASD |
 | Turn | Right stick left / right | Mouse |
-| Jump, flip in the air | A or X (the left stick picks the direction) | Space (WASD picks the direction) |
+| Jump, flip in the air | A or X (the left stick picks the direction). On a line, tap it: you flip as you let go | Space (WASD picks the direction) |
 | Front / back flip | Right stick up / down | |
-| Menu | B, Y or the menu button | M, Tab or Esc |
+| Run along a wall | Jump beside it and keep the left stick held along it | Space beside it, then W |
+| Run up a wall | Run at it and press A or X | Space at it, then W |
+| Jump off a wall | A or X while you are on it | Space |
+| Menu | Y or the menu button | M, Tab or Esc |
 | See yourself from outside | | V |
 
 Let go on the way up. Flips make some people queasy in VR: the menu has **Flips: legs only**, which keeps your view level.
+
+## Fights
+
+**Menu > Fights** has five, each in its own place: Rooftop Rumble, Park Hold-Up, Riot Line, Overwatch and Heavy Lift. Your best time for each is kept.
+
+It is a fist fight on top of physics: everybody is all body and weight, and your fists do damage by how fast they really move.
+
+- Punch at somebody a few steps away and you fly at them. After the first hit he shows where the next one goes. A yellow ring is straight in, an arrow is a swing that way, two rings are both fists, a white web is one web. Go along with it and he cannot stop you. There are more than fifty such combos, on the ground, in the air and for the big one.
+- When he is nearly done he shows a star. That hit is a big move, and there are many of them. If your web wraps him up, punch his face as fast as you can. The last one standing gets a special ending.
+- Going up is your choice: green arrows over his head, and A or X takes you up with him.
+- Red lines beside his head: he is coming at you, so move. Lean, duck or step away. Empty hands stop nothing.
+- Blue at the edge of your eye: somebody comes from the side. Punch straight out that way.
+- Trigger: web on a weapon. Grip: it flies into your hand. It is good for one throw, one hit or one block, then it is gone.
+- The big one is hit in the belly. His helmet comes off first, then he goes down on his knees, and he has endings of his own. His arm comes round: duck. Both fists up: jump.
+- Drones drop when the last of the men who fly them is down.
+- Nobody dies. Whoever goes over an edge is caught by a line.
+
+`Scripts/Core/Flesh.cs` is the body, `Fight.cs` the rules and `Bouts.cs` the five places and who comes.
+
+## Your own music
+
+Put `roam_intro.wav` and `roam_loop.wav` in `Assets/Duskline/Resources/OwnMusic`. The first plays once, the second goes round after it. You hear them at the main menu, whenever you swing, and in fights and on routes. Git ignores the folder.
+
+Other sounds work the same way, in `Resources/OwnSounds`: `punch0.wav`, `punch1.wav` and so on, `heavy0.wav` for the hard ones, `fire0.wav` for shooting a web, `wallstep0.wav` for running on a wall, `strain.wav` for a web under tension (it goes round and round).
 
 ## The suit
 
@@ -62,7 +110,8 @@ A suit is one Python file with its colours and patterns, such as `Tools/hero/pai
 | `Assets/Duskline/Editor` | First-time set up, import rules, the Duskline menu |
 | `Tools` | Python that made the models, cars, surfaces, sounds, lettering and the apartment's baked light |
 | `Tools/hero` | Python that made the hero: body, mask, gloves and shooters |
-| `Checks` | Runs the game's code without Unity: `cd Checks`, then `dotnet run -c Release`. `cost.py` counts what a view costs to draw. |
+| `Tools/build_foes.py` | Makes the enemies and what they carry. Needs numpy, scipy, pillow and bpy; `foe_people.py` says who wears what |
+| `Checks` | Runs the game's code without Unity: `cd Checks`, then `dotnet run -c Release`. `cost.py` counts what a view costs to draw. `dotnet run -c Release -- tutor` plays the whole tutorial; add `desk` for keyboard and mouse, `hz90` for another frame rate, `part1` to `part5` for two parts of it, `ends` for how it starts and finishes, or a move such as `Reel`. |
 
 The city, traffic and body are built by code when the game starts, so the scene looks empty until you press Play.
 

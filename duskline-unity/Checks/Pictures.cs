@@ -181,7 +181,7 @@ namespace DusklineChecks
             {
                 // The autopilot's hands on the mouse: look where it looks, press what it presses.
                 g.auto = true; Go(1f); if (which.Contains("outside")) g.outside = true;
-                int n = a.Length > 4 ? int.Parse(a[4]) : 8; for (int k = 0; k < n; k++) { Go(0.55f); g.hud.sheet.Show(true); g.map.sheet.Show(true); g.hud.Put(G.Len(g.player.vel), g.run, "", false, 60f, 0); g.map.Draw(U.Pos(Cam.transform.position), U.Pos(Cam.transform.forward) - G.Up * Cam.transform.forward.y, g.run, g.city); Shot((g.outside ? "out_" : "swing_") + k); }
+                int n = a.Length > 4 ? int.Parse(a[4]) : 8; for (int k = 0; k < n; k++) { Go(0.55f); g.hud.sheet.Show(true); g.map.sheet.Show(true); g.hud.Put(G.Len(g.player.vel), g.run, "", 60f, 0); g.map.Draw(U.Pos(Cam.transform.position), U.Pos(Cam.transform.forward) - G.Up * Cam.transform.forward.y, g.run, g.city, new System.Collections.Generic.List<Friend>(), g.fight.foes); Shot((g.outside ? "out_" : "swing_") + k); }
             }
         }
 

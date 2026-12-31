@@ -53,11 +53,11 @@ namespace Duskline
                 case Style.Ribbon: return r < 0.55f ? Concrete : r < 0.8f ? Stone : Metal;
                 case Style.Glass: return Metal;
                 case Style.Piers: return r < 0.6f ? Stone : r < 0.8f ? Brick : Plaster;
-                case Style.Steel: return Steel;
+                case Style.Steel: return p.seed >= 2f ? Metal : Steel;          // painted, or left to rust
                 default: return Plaster;
             }
         }
-        static float Roofing(in City.Part p) => p.style == Style.Steel ? Steel : p.style == Style.Plain ? Concrete : p.seed * 29f % 1f < 0.5f ? Gravel : Asphalt;
+        static float Roofing(in City.Part p) => p.style == Style.Steel ? Cladding(p) : p.style == Style.Plain ? Concrete : p.seed * 29f % 1f < 0.5f ? Gravel : Asphalt;
 
         static Mesh Boxes(List<City.Part> parts, string name)
         {
@@ -338,7 +338,7 @@ namespace Duskline
                             k.Rod(P(0, c), P(1, c), 0.11f, 0.11f, amber, 4, false); int d = (c + 1) % 4;
                             for (int b = 0; b < n; b++) { bool odd = ((b + c) & 1) == 1; float r = far == 1 ? 0.075f : 0.045f; k.Rod(P((float)b / n, odd ? c : d), P((b + 1f) / n, odd ? d : c), r, r, amber, 4, false); if (far == 0) k.Rod(P((float)b / n, c), P((float)b / n, d), r, r, amber, 4, false); }
                         }
-                        if (e == 1)
+                        if (e == 1 && q < 12)                                  // the four of the city; those at the docks are different
                         {
                             // Cab, trolley and hook; ties from the tower's head down to the jib.
                             float x = city.trusses[q].lo.x + 1f, y = t.lo.y, z = (t.lo.z + t.hi.z) * 0.5f; Vector3 top = V(x, y + 8f, z); float hook = x - 34f;

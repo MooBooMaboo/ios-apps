@@ -15,11 +15,9 @@ namespace Duskline
         {
             for (int i = 0; i < 2; i++)
             {
-                var q = new Mesh { name = "Mark" }; q.SetVertices(new[] { new Vector3(-1, -1, 0), new Vector3(-1, 1, 0), new Vector3(1, 1, 0), new Vector3(1, -1, 0) });
-                q.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) }); q.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0); Looks.Always(q);
-                _markMat[i] = Looks.Make("Marker"); _markMat[i].SetVector("_Tint", Looks.Accent(i)); _markMat[i].SetFloat("_Turn", i == 1 ? 0f : Mathf.PI / 3f);     // both hands on one spot still read as two marks
-                marks[i] = Looks.Put("Mark", root, q, _markMat[i]).transform; marks[i].gameObject.SetActive(false);
-                Material lm = Looks.Make("Additive"); lm.SetVector("_Tint", Looks.Accent(i)); lm.SetFloat("_Level", 0.9f); lm.renderQueue = 3065;
+                marks[i] = Point(root, Looks.Accent(i)); marks[i].gameObject.SetActive(false);
+                _markMat[i] = marks[i].GetComponent<MeshRenderer>().sharedMaterial; _markMat[i].SetFloat("_Turn", i == 1 ? 0f : Mathf.PI / 3f);     // both hands on one spot still read as two marks
+                Material lm = Looks.Make("Additive"); lm.SetVector("_Tint", new Vector4(1f, 1f, 1f, 0)); lm.SetFloat("_Level", 0.9f); lm.renderQueue = 3065;
                 lasers[i] = Looks.Put("Laser", root, new MeshKit().Rod(new Vector3(0, -0.5f, 0), new Vector3(0, 0.5f, 0), 0.0014f, 0.0014f, Color.white, 6).Done("Laser", true), lm).transform; lasers[i].gameObject.SetActive(false);
             }
             var r = new City.Rng(5); const int C = 150; var pos = new List<Vector3>(); var uv = new List<Vector2>(); var idx = new List<int>();
@@ -53,6 +51,14 @@ namespace Duskline
                 }
                 _gate[k].SetActive(false);
             }
+        }
+
+        /// A mark that shows through buildings, always the same size to the eye.
+        public static Transform Point(Transform root, Vector4 tint)
+        {
+            var q = new Mesh { name = "Mark" }; q.SetVertices(new[] { new Vector3(-1, -1, 0), new Vector3(-1, 1, 0), new Vector3(1, 1, 0), new Vector3(1, -1, 0) });
+            q.SetUVs(0, new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) }); q.SetTriangles(new[] { 0, 1, 2, 0, 2, 3 }, 0); Looks.Always(q);
+            Material m = Looks.Make("Marker"); m.SetVector("_Tint", tint); return Looks.Put("Mark", root, q, m).transform;
         }
 
         public void Mark(int i, bool on, Vector3 at, bool assisted)

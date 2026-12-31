@@ -81,6 +81,8 @@ namespace Duskline
             ElevatedLine();
             Home();
             Dress();
+            Rig();
+            Lobby();
             world.movers = new Movers(new Rng(3));
         }
 

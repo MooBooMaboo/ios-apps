@@ -3,15 +3,15 @@ using UnityEngine;
 namespace Duskline
 {
     /// Draws one line: off the winch, through the fist once you have caught it, then out to every corner it bends
-    /// round. Also the claw that bites the wall, and the puff of dust when it does. World space, game axes.
+    /// round. Also the web it leaves on the wall, and the puff of dust when it does. World space, game axes.
     public class LineView
     {
         const int N = 72, HAND = 20;                    // samples; how many are spent between the winch and the fist
-        readonly Mesh _strip; readonly GameObject _stripGo, _claw, _ping, _dust; readonly Material _mat, _pingMat;
+        readonly Mesh _strip; readonly GameObject _stripGo, _web, _ping, _dust; readonly Material _mat, _pingMat;
         readonly Vector3[] _pts = new Vector3[N], _v = new Vector3[N * 2], _n = new Vector3[N * 2]; readonly Vector2[] _uv = new Vector2[N * 2];
         readonly Vector3[] _ctl = new Vector3[HandView.THREAD.Length + 4];
         readonly Vector3[] _ends = new Vector3[64]; int _count;
-        float _pingT = 1f, _gone = 1f, _time; Vector3 _last;
+        float _pingT = 1f, _gone = 1f, _time, _spin; Vector3 _last;
         readonly Vector3[] _chip = new Vector3[10], _chipV = new Vector3[10]; readonly Transform[] _chips = new Transform[10];
 
         public LineView(int side, Transform root)
@@ -29,16 +29,8 @@ namespace Duskline
             _strip.SetVertices(_v); _strip.SetNormals(_n); _strip.SetUVs(0, _uv); _strip.SetTriangles(idx, 0, false); Looks.Always(_strip);
             _stripGo = Looks.Put("Line", root, _strip, _mat);
 
-            // Three hooked legs round a hub.
-            var kit = new MeshKit(); Color w = Color.white;
-            kit.Rod(new Vector3(0, 0, 0), new Vector3(0, 0.11f, 0), 0.075f, 0.050f, w, 10).Rod(new Vector3(0, 0.10f, 0), new Vector3(0, 0.15f, 0), 0.030f, 0.022f, w, 8);
-            for (int k = 0; k < 3; k++)
-            {
-                float a = k * G.Tau / 3f; var d = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
-                kit.Rod(d * 0.05f + G.Up * 0.07f, d * 0.19f + G.Up * 0.075f, 0.022f, 0.018f, w, 6).Rod(d * 0.185f + G.Up * 0.080f, d * 0.215f - G.Up * 0.02f, 0.020f, 0.006f, w, 6);
-            }
-            Material cm = Looks.Make("Glow"); cm.SetVector("_Tint", tint * 0.9f);
-            _claw = Looks.Put("Claw", root, kit.Done("Claw"), cm);
+            Color w = Color.white;
+            Pack.Shapes("web").TryGetValue("Web", out Mesh web); _web = Looks.Put("Web", root, web, Looks.Make("Prop"));      // lit like the wall it is on, only whiter
 
             var ring = new MeshKit(); const int S = 28;
             for (int k = 0; k <= S; k++) { float a = k * G.Tau / S; var d = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)); ring.Vert(d * 0.90f, G.Up, w); ring.Vert(d, G.Up, w); }
@@ -49,18 +41,19 @@ namespace Duskline
             _dust = new GameObject("Chips"); _dust.transform.SetParent(root, false);
             Mesh chip = new MeshKit().Box(new Vector3(0.05f, 0.03f, 0.04f), Vector3.zero, new Color(0.62f, 0.52f, 0.50f)).Done("Chip"); Material pm = Looks.Make("Prop");
             for (int k = 0; k < _chips.Length; k++) _chips[k] = Looks.Put("Chip", _dust.transform, chip, pm).transform;
-            _stripGo.SetActive(false); _claw.SetActive(false); _ping.SetActive(false); _dust.SetActive(false);
+            _stripGo.SetActive(false); _web.SetActive(false); _ping.SetActive(false); _dust.SetActive(false);
         }
 
-        /// How far along the free line a sample sits: crowded near the hand, where you can see it.
-        static float Param(int i) { if (i < HAND) return 0f; float u = (i - HAND) / (float)(N - 1 - HAND); return u * u * 0.6f + u * 0.4f; }
+        readonly float[] _at = new float[N];            // how far along the line each sample sits, metres from the hand
 
-        static Quaternion Face(Vector3 n) => n.y > -0.999f ? G.Arc(G.Up, n) : G.Around(G.Right, Mathf.PI);
+        public static Quaternion Face(Vector3 n) => n.y > -0.999f ? G.Arc(G.Up, n) : G.Around(G.Right, Mathf.PI);
 
-        /// The claw just hit here.
+        public float size = 1f;                              // on a wall 1; on somebody smaller, and no bits of brick fly off him
+
+        /// The web just hit here.
         public void Bite(Vector3 p, Vector3 n)
         {
-            _pingT = 0f;
+            _pingT = 0f; _spin += 2.4f;                       // no two land the same way round
             _ping.transform.localPosition = U.Pos(p + n * 0.03f); _ping.transform.localRotation = U.Rot(Face(n));
             Vector3 a = G.Norm(G.Cross(n, Mathf.Abs(n.y) < 0.9f ? G.Up : G.Right)), b = G.Cross(n, a);
             for (int k = 0; k < _chip.Length; k++)
@@ -76,11 +69,11 @@ namespace Duskline
             HandView hand = who.hands[i];
             _time += dt;
             _pingT = Mathf.Min(1f, _pingT + dt * 1.6f); bool ping = _pingT < 1f;
-            if (_ping.activeSelf != ping) { _ping.SetActive(ping); _dust.SetActive(ping); }
+            if (_ping.activeSelf != ping) { _ping.SetActive(ping); _dust.SetActive(ping && size >= 1f); }
             if (ping)
             {
                 float q = Mathf.Min(1f, _pingT * 1.9f);
-                _ping.transform.localScale = Vector3.one * (0.3f + q * 1.5f); _pingMat.SetFloat("_Level", (1f - q) * 1.1f);
+                _ping.transform.localScale = Vector3.one * ((0.3f + q * 1.5f) * size); _pingMat.SetFloat("_Level", (1f - q) * 1.1f);
                 for (int k = 0; k < _chip.Length; k++) { _chipV[k].y -= 9.8f * dt; _chip[k] += _chipV[k] * dt; _chips[k].localPosition = U.Pos(_chip[k]); if (_pingT > 0.7f) _chips[k].localScale = _chips[k].localScale * Mathf.Exp(-dt * 12f); }
             }
 
@@ -98,15 +91,19 @@ namespace Duskline
                 _gone = Mathf.Min(1f, _gone + dt * 5f);
                 _ends[_count++] = Vector3.Lerp(_last, from, _gone * _gone); wob = 0.7f; sag = _gone * 2f;
             }
-            bool show = _count > 0 && _gone < 1f, claw = line.state != LineState.Idle;
+            bool show = _count > 0 && _gone < 1f;
             if (_stripGo.activeSelf != show) _stripGo.SetActive(show);
-            if (_claw.activeSelf != claw) _claw.SetActive(claw);
-            if (claw)
+            if (_web.activeSelf != show) _web.SetActive(show);
+            if (line.state == LineState.Flying)             // a wad in the air
             {
-                bool flying = line.state == LineState.Flying; Vector3 way = flying ? G.Norm(from - line.tip) : line.normal;
-                _claw.transform.localPosition = U.Pos(flying ? line.tip : line.pivots[0] - line.normal * T.PAD); _claw.transform.localRotation = U.Rot(Face(way));
-                _claw.transform.localScale = flying ? new Vector3(0.55f, 1.25f, 0.55f) : Vector3.one;         // folded in the air, open on the wall
+                _web.transform.localPosition = U.Pos(line.tip); _web.transform.localRotation = U.Rot(Face(G.Norm(from - line.tip))); _web.transform.localScale = new Vector3(0.16f, 2.2f, 0.16f);
             }
+            else if (line.state == LineState.Attached)      // bursts open on the wall, larger far off so that the threads still show
+            {
+                Vector3 at = line.pivots[0] - line.normal * T.PAD; float open = 1f - Mathf.Exp(-line.age * 22f) * Mathf.Cos(line.age * 34f);
+                _web.transform.localPosition = U.Pos(at); _web.transform.localRotation = U.Rot(Face(line.normal) * G.Around(G.Up, _spin)); _web.transform.localScale = Vector3.one * (Mathf.Max(open, 0.1f) * Mathf.Min(1f + G.Dist(at, from) * 0.02f, 2f) * size);
+            }
+            else if (show) _web.transform.localScale *= 1f - _gone;                                             // let go: it shrivels
             if (!show) return;
             _last = _ends[_count - 1];
 
@@ -123,27 +120,31 @@ namespace Duskline
                 _pts[s] = Curve(_ctl[k], _ctl[k + 1], _ctl[k + 2], _ctl[k + 3], u - k);
             }
 
-            // Out to the city.
+            // Out to the city: samples crowd near the hand, where you can see them, and one sits on every corner, so the
+            // line lies along a building and never cuts across it.
             float total = G.Dist(exit, _ends[0]); for (int k = 1; k < _count; k++) total += G.Dist(_ends[k], _ends[k - 1]);
             var n1 = new Vector3(-outw.z, 0, outw.x); n1 = n1.sqrMagnitude > 1e-4f ? G.Norm(n1) : G.Right; Vector3 n2 = G.Cross(outw, n1);
-            int leg = 0; Vector3 a = exit, b = _ends[0]; float done = 0f, l = G.Dist(a, b);
-            for (int s = HAND; s < N; s++)
+            int spare = N - 1 - HAND, turns = _count - 1, later = Mathf.Max(turns, Mathf.Min(turns * 6, spare / 2)), slot = HAND; Vector3 a = exit; float done = 0f;
+            for (int leg = 0; leg < _count; leg++)
             {
-                float u = Param(s), at = u * total;
-                while (leg < _count - 1 && at > done + l) { done += l; leg++; a = b; b = _ends[leg]; l = G.Dist(a, b); }
-                float f = Mathf.Clamp01((at - done) / Mathf.Max(l, 1e-4f)); Vector3 p = Vector3.Lerp(a, b, f);
-                if (leg == 0)
+                Vector3 b = _ends[leg]; float l = G.Dist(a, b); int n = leg == 0 ? spare - later : later / turns + (leg <= later % turns ? 1 : 0);
+                for (int q = leg == 0 ? 0 : 1; q <= n; q++)
                 {
-                    float env = 4f * f * (1f - f); p.y -= sag * env;
-                    if (wob > 0.004f) { float ph = u * 30f - _time * 60f; p += (n1 * Mathf.Sin(ph) + n2 * Mathf.Cos(ph)) * (wob * env * Mathf.Min(0.9f, total * 0.016f)); }
-                    // A loaded line hums.
-                    float hum = G.Smooth(0.25f, 1f, line.tension / T.MAX_TENSION); if (hum > 0f) p += n1 * (Mathf.Sin(_time * 260f) * env * 0.010f * hum);
+                    float u = (float)q / n, f = leg == 0 ? u * u * 0.6f + u * 0.4f : u; Vector3 p = Vector3.Lerp(a, b, f);
+                    if (leg == 0)
+                    {
+                        float env = 4f * f * (1f - f); p.y -= sag * env;
+                        if (wob > 0.004f) { float ph = u * 30f - _time * 60f; p += (n1 * Mathf.Sin(ph) + n2 * Mathf.Cos(ph)) * (wob * env * Mathf.Min(0.9f, total * 0.016f)); }
+                        // A loaded line hums.
+                        float hum = G.Smooth(0.25f, 1f, line.tension / T.MAX_TENSION); if (hum > 0f) p += n1 * (Mathf.Sin(_time * 260f) * env * 0.010f * hum);
+                    }
+                    _pts[slot] = p; _at[slot++] = done + f * l;
                 }
-                _pts[s] = p;
+                done += l; a = b;
             }
             for (int s = 0; s < N; s++)
             {
-                Vector3 t = U.Pos(G.Norm(_pts[Mathf.Min(s + 1, N - 1)] - _pts[Mathf.Max(s - 1, 0)])), p = U.Pos(_pts[s]); float share = Param(s);
+                Vector3 t = U.Pos(G.Norm(_pts[Mathf.Min(s + 1, N - 1)] - _pts[Mathf.Max(s - 1, 0)])), p = U.Pos(_pts[s]); float share = s < HAND ? 0f : _at[s] / Mathf.Max(total, 0.01f);
                 _v[s * 2] = _v[s * 2 + 1] = p; _n[s * 2] = _n[s * 2 + 1] = t; _uv[s * 2].y = _uv[s * 2 + 1].y = share;
             }
             _strip.SetVertices(_v); _strip.SetNormals(_n); _strip.SetUVs(0, _uv); Looks.Always(_strip);

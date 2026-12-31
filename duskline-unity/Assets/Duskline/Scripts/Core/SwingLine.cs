@@ -24,7 +24,7 @@ namespace Duskline
         readonly List<Vector3> outs = new List<Vector3>();              // for each corner, the direction away from its building
         public float fixedLen;                // line lying between pivots
         public float length;                  // total line paid out
-        public float tension, reel, yank;
+        public float tension, reel, yank, zip;  // zip: seconds of hard pull left
         public bool taut, slip;
         public float age;                     // seconds in the current state
         public Vector3 tip, target, normal = new Vector3(0, 1, 0);
@@ -35,6 +35,7 @@ namespace Duskline
         // Solver scratch, filled by Swinger
         internal Vector3 n, k;
         internal float km = 1f, stretch, handSpeed, impulse;
+        internal float tug;                   // how far the arm has pulled hard, metres
 
         public SwingLine(SolidWorld w) { world = w; }
 
@@ -57,7 +58,7 @@ namespace Duskline
             if (state == LineState.Attached) events.Add(LineEvent.Release);
             state = LineState.Idle; key = -1;
             pivots.Clear(); outs.Clear();
-            fixedLen = tension = reel = yank = age = 0f; taut = slip = false;
+            fixedLen = tension = reel = yank = zip = tug = age = 0f; taut = slip = false;
         }
 
         public void Fly(float dt, Vector3 hand)
@@ -100,7 +101,14 @@ namespace Duskline
             if (pivots.Count <= had && events.Count > heard) events.RemoveRange(heard, events.Count - heard);
         }
 
-        bool Blocked(Vector3 a, Vector3 b)
+        /// Start over from a line that already lies somewhere, to find the way on from there.
+        internal void Lay(List<Vector3> path)
+        {
+            Release(); state = LineState.Attached; age = length = 0f;
+            foreach (Vector3 p in path) { if (pivots.Count > 0) fixedLen += G.Dist(Pivot, p); pivots.Add(p); outs.Add(Vector3.zero); }
+        }
+
+        internal bool Blocked(Vector3 a, Vector3 b)
         {
             Vector3 d = b - a; float l = G.Len(d);
             return l >= 0.2f && world.Raycast(a, d / l, l - 0.12f);
@@ -110,7 +118,7 @@ namespace Duskline
         /// False means the line is hopelessly tangled and should be dropped.
         public bool Wrap(Vector3 hand)
         {
-            if (pivots.Count > 1)
+            if (pivots.Count > 1 && outs[outs.Count - 1] != Vector3.zero)
             {
                 Vector3 last = Pivot, prev = pivots[pivots.Count - 2], away = outs[outs.Count - 1];
                 // The corner holds the line only while tension presses it into the building.
@@ -126,8 +134,10 @@ namespace Duskline
             {
                 Vector3 p = Pivot;
                 if (!Blocked(p, hand)) return true;
-                if (pivots.Count >= 10) return false;
-                if (!Corner(world.hitBox, p, hand) || G.Dist2(cp, p) < 0.0004f) return true;
+                if (pivots.Count >= T.MAX_BENDS) return false;
+                int on = world.hitBox;
+                if (!Corner(on, p, hand, true) && !Corner(on, p, hand, false)) return true;
+                for (int near = 0; near < 4 && Blocked(p, cp); near++) { on = world.hitBox; if (!Corner(on, p, cp, true) && !Corner(on, p, cp, false)) break; }      // something else stands before that corner: round that first
                 float spare = Mathf.Min(FreeLength, G.Dist(cp, hand));
                 fixedLen += G.Dist(cp, p);
                 // Going round a corner must never yank: line that is not there yet is paid out.
@@ -141,7 +151,8 @@ namespace Duskline
         Vector3 cp, co;
 
         /// The edge of a box lying closest to segment a-h: nearest point into cp, outward diagonal into co.
-        bool Corner(int id, Vector3 a, Vector3 h)
+        /// Never the edge the line already lies on, and none that is buried in the building next door. clear: only one the line can reach.
+        bool Corner(int id, Vector3 a, Vector3 h, bool clear)
         {
             float best = float.PositiveInfinity;
             Vector3 lo = world.lo[id], hi = world.hi[id];
@@ -156,13 +167,11 @@ namespace Duskline
                         Vector3 e1 = e0; e1[axis] = hi[axis];
                         G.Closest(a, h, e0, e1, out Vector3 c0, out Vector3 c1);
                         float d2 = G.Dist2(c0, c1);
-                        if (d2 < best && G.Dist2(c0, a) > 1e-6f)
-                        {
-                            best = d2;
-                            Vector3 o = Vector3.zero; o[u] = i == 1 ? 1f : -1f; o[v] = j == 1 ? 1f : -1f;
-                            co = o * 0.70710678f;
-                            cp = c1 + co * T.PAD;
-                        }
+                        if (d2 >= best) continue;
+                        Vector3 o = Vector3.zero; o[u] = i == 1 ? 1f : -1f; o[v] = j == 1 ? 1f : -1f;
+                        o *= 0.70710678f; Vector3 q = c1 + o * T.PAD;
+                        if (G.Dist2(q, a) < 0.0025f || world.Contains(q) || (clear && Blocked(a, q))) continue;
+                        best = d2; co = o; cp = q;
                     }
             }
             return !float.IsPositiveInfinity(best);

@@ -41,7 +41,7 @@ Shader "Duskline/Shade"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float ang = acos(clamp(normalize(i.d).z, -1.0, 1.0)), e = lerp(1.35, 0.52, _Narrow);
-                return float4(Tone(float3(0.012, 0.007, 0.022)), max(smoothstep(e, e + 0.22, ang) * min(1.0, _Narrow * 4.0), _Fade));
+                return float4(Tone(float3(0.005, 0.005, 0.007)), max(smoothstep(e, e + 0.22, ang) * min(1.0, _Narrow * 4.0), _Fade));
             }
             ENDHLSL
         }

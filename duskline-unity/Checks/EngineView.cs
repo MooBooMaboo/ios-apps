@@ -15,6 +15,7 @@ namespace UnityEngine
     public struct Bounds { public Vector3 center, size; public Bounds(Vector3 c, Vector3 s) { center = c; size = s; }
         public Vector3 extents => size * 0.5f; public Vector3 min => center - size * 0.5f; public Vector3 max => center + size * 0.5f;
         public void Encapsulate(Bounds b) { Vector3 a = min, c = max, e = b.min, f = b.max, lo = new Vector3(Mathf.Min(a.x, e.x), Mathf.Min(a.y, e.y), Mathf.Min(a.z, e.z)), hi = new Vector3(Mathf.Max(c.x, f.x), Mathf.Max(c.y, f.y), Mathf.Max(c.z, f.z)); center = (lo + hi) * 0.5f; size = hi - lo; }
+        public void Expand(float a) { size += Vector3.one * a; }
         public float SqrDistance(Vector3 p) { Vector3 d = p - center; float x = Mathf.Max(0f, Mathf.Abs(d.x) - size.x * 0.5f), y = Mathf.Max(0f, Mathf.Abs(d.y) - size.y * 0.5f), z = Mathf.Max(0f, Mathf.Abs(d.z) - size.z * 0.5f); return x * x + y * y + z * z; } }
 
     public struct Matrix4x4
@@ -53,6 +54,7 @@ namespace UnityEngine
         public int GetInstanceID() => _id;
         public static void Destroy(Object o) { if (o is GameObject g) { g.SetActive(false); g.gone = true; } }
         public static void DestroyImmediate(Object o) => Destroy(o);
+        public static T Instantiate<T>(T o) where T : Object => (T)(o as Mesh).Copy();
         public static void DontDestroyOnLoad(Object o) { }
         public static bool operator ==(Object a, Object b) => ReferenceEquals(a, b) || (a is null && b.gone) || (b is null && a.gone);
         public static bool operator !=(Object a, Object b) => !(a == b);
@@ -65,6 +67,7 @@ namespace UnityEngine
     {
         public GameObject gameObject; public Transform transform => gameObject.transform;
         public T GetComponent<T>() where T : Component => gameObject.GetComponent<T>();
+        public T[] GetComponentsInChildren<T>(bool off = false) where T : Component => gameObject.parts.OfType<T>().Concat(transform.kids.SelectMany(k => k.GetComponentsInChildren<T>(off))).ToArray();
     }
     public class Behaviour : Component { public bool enabled = true; }
     public class MonoBehaviour : Behaviour { }
@@ -120,9 +123,10 @@ namespace UnityEngine
 
     public class Mesh : Object
     {
-        public Vector3[] v = Array.Empty<Vector3>(), n; public Vector4[] t, c; public readonly Vector4[][] uvs = new Vector4[4][]; public int[] tri = Array.Empty<int>(); public int version = 1;
+        public Vector3[] v = Array.Empty<Vector3>(), n; public Vector4[] t, c; public Vector4[][] uvs = new Vector4[4][]; public int[] tri = Array.Empty<int>(); public int version = 1;
         public Rendering.IndexFormat indexFormat; public Bounds bounds; public BoneWeight[] boneWeights; public Matrix4x4[] bindposes;
-        public int vertexCount => v.Length;
+        public int vertexCount => v.Length; public Vector3[] vertices => v; public int[] triangles => tri; public bool isReadable => true;
+        public Object Copy() { var m = (Mesh)MemberwiseClone(); var u = new Vector4[4][]; uvs.CopyTo(u, 0); m.uvs = u; return m; }
         static Vector4 V2(Vector2 q) => new Vector4(q.x, q.y, 0, 0);
         public void SetVertices(List<Vector3> a) { v = a.ToArray(); version++; }
         public void SetVertices(Vector3[] a) { v = (Vector3[])a.Clone(); version++; }
@@ -130,6 +134,7 @@ namespace UnityEngine
         public void SetNormals(Vector3[] a) { n = (Vector3[])a.Clone(); version++; }
         public void SetTangents(List<Vector4> a) { t = a.ToArray(); version++; }
         public void SetTangents(Vector4[] a) { t = (Vector4[])a.Clone(); version++; }
+        public void GetUVs(int k, List<Vector2> a) { a.Clear(); a.AddRange(uvs[k].Select(q => new Vector2(q.x, q.y))); }
         public void GetColors(List<Color> a) { a.Clear(); a.AddRange(c.Select(q => new Color(q.x, q.y, q.z, q.w))); }
         public void SetColors(List<Color> a) { c = a.Select(q => (Vector4)q).ToArray(); version++; }
         public void SetColors(Color[] a) { c = a.Select(q => (Vector4)q).ToArray(); version++; }
@@ -206,11 +211,12 @@ namespace UnityEngine
 
     public class Texture2DArray : Texture { internal Texture2DArray(string path) { file = path; name = Path.GetFileNameWithoutExtension(path); } }
     public class TextAsset : Object { public byte[] bytes; public string text => Encoding.UTF8.GetString(bytes); }
-    public class AudioClip : Object { public float length = 1f; public string file; }
+    public class AudioClip : Object { public float length = 1f; public string file; public int samples = 48000, frequency = 48000; }
+    public static class AudioSettings { public static double dspTime; }
     public class AudioSource : Behaviour
     {
         public AudioClip clip; public float volume = 1, pitch = 1, spatialBlend, minDistance, maxDistance, dopplerLevel, spread, panStereo, time; public bool loop, playOnAwake, isPlaying, mute, bypassReverbZones; public int priority; public AudioRolloffMode rolloffMode;
-        public static readonly List<string> Log = new List<string>();
+        public static readonly List<string> Log = new List<string>(); public int timeSamples; public double from; public void PlayScheduled(double t) { from = t; Play(); }
         public void Play() { isPlaying = true; if (clip != null) Log.Add(clip.name); }
         public void PlayDelayed(float d) => Play();
         public void Stop() { isPlaying = false; }
@@ -260,7 +266,7 @@ namespace UnityEngine
     public static class Time { public static float deltaTime = 1f / 72f, unscaledDeltaTime = 1f / 72f, time; }
     public static class Debug { public static void Log(object o) => Console.WriteLine(o); public static void LogWarning(object o) => Console.WriteLine("WARNING " + o); public static void LogError(object o) => Console.WriteLine("ERROR " + o); }
     public static class PlayerPrefs
-    {
+    { public static bool HasKey(string k) => true;
         static readonly Dictionary<string, object> _d = new Dictionary<string, object>();
         public static string GetString(string k, string d = "") => _d.TryGetValue(k, out object v) ? (string)v : d;
         public static void SetString(string k, string v) => _d[k] = v;
@@ -269,6 +275,7 @@ namespace UnityEngine
         public static int GetInt(string k, int d = 0) => _d.TryGetValue(k, out object v) ? (int)v : d;
         public static void SetInt(string k, int v) => _d[k] = v;
         public static void Save() { }
+        public static void DeleteAll() => _d.Clear();
     }
 }
 

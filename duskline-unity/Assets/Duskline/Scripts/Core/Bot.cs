@@ -14,7 +14,7 @@ namespace Duskline
         readonly Swinger sim;
         readonly Controls simIn = new Controls();
         int side;
-        float hold, rest;
+        float hold, rest, off;
         Plan plan;
         Vector3 fwd = G.Forward;
 
@@ -49,6 +49,14 @@ namespace Duskline
 
         public void Drive(float dt, Swinger sw, Controls c, Vector3 goal, bool more, Vector3 after)
         {
+            // Down in the street right under the gate? No swing goes straight up: fly on a block and come back with height.
+            off -= dt;
+            if (off <= 0f && goal.y - sw.pos.y > 20f && G.Flat(goal - sw.pos) < 25f && G.Len(sw.vel) < 18f) off = 9f;
+            if (off > 0f)
+            {
+                Vector3 on = more ? after - goal : fwd; on.y = 0f;
+                if (G.Flat(goal - sw.pos) > 60f) off = 0f; else { goal += G.Norm(on) * 80f; more = false; }
+            }
             fwd = Heading(sw.pos, goal, more, after);
             Steer(sw, c, fwd);
             c.jump = sw.grounded;

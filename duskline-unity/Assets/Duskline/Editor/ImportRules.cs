@@ -48,7 +48,8 @@ namespace Duskline.Setup
         static void Audio(AudioImporter a, string path)
         {
             AudioImporterSampleSettings s = a.defaultSampleSettings;
-            if (path.Contains("/music_")) { s.loadType = AudioClipLoadType.CompressedInMemory; s.compressionFormat = AudioCompressionFormat.Vorbis; s.quality = 0.7f; }
+            if (path.Contains("/OwnMusic/")) { s.loadType = AudioClipLoadType.DecompressOnLoad; s.compressionFormat = AudioCompressionFormat.PCM; }     // cut mid-note: a codec would smear the join
+            else if (path.Contains("/music_")) { s.loadType = AudioClipLoadType.CompressedInMemory; s.compressionFormat = AudioCompressionFormat.Vorbis; s.quality = 0.7f; }
             else { s.loadType = AudioClipLoadType.DecompressOnLoad; s.compressionFormat = AudioCompressionFormat.ADPCM; }     // ready at once, and loops stay seamless
             a.defaultSampleSettings = s;
         }

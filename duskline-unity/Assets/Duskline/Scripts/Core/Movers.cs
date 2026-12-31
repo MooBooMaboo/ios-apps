@@ -14,7 +14,9 @@ namespace Duskline
     public class Movers
     {
         public const float CYCLE = 16f, LOOP = 80f;
-        public const int TRAIN = 100000;                 // keys from here up are train cars
+        public const int TRAIN = 100000, FERRY = 200000; // keys from here up are train cars; and the one ferry
+        public Vector3 ferry, sails; public bool afloat; // where it is and how fast it goes (Harbour)
+        static readonly Box[] Decks = { new Box(V(-6.5f, -1.5f, -22f), V(6.5f, 3.3f, 23f)), new Box(V(-5.8f, 3.3f, -19f), V(5.8f, 6.3f, 11f)), new Box(V(-5f, 6.3f, -14f), V(5f, 9f, 7f)), new Box(V(-4f, 9f, -1f), V(4f, 11.4f, 5.5f)) };
 
         public enum Kind : byte { Sedan, Wagon, Cab, Truck, Bus }
         static Vector3 V(float x, float y, float z) => new Vector3(x, y, z);
@@ -133,8 +135,8 @@ namespace Duskline
         }
 
         /// Where the thing with this key is right now, and how fast.
-        public Vector3 Origin(int k) => k >= TRAIN ? rail.Origin(k - TRAIN, back) : CarOrigin(k);
-        public Vector3 Velocity(int k) => k >= TRAIN ? rail.Velocity(k - TRAIN) : CarVel(k);
+        public Vector3 Origin(int k) => k == FERRY ? ferry : k >= TRAIN ? rail.Origin(k - TRAIN, back) : CarOrigin(k);
+        public Vector3 Velocity(int k) => k == FERRY ? sails : k >= TRAIN ? rail.Velocity(k - TRAIN) : CarVel(k);
 
         /// Turn a box from "driving towards -Z" into the lane's direction.
         static Box Face(Lane l, in Box b)
@@ -164,7 +166,15 @@ namespace Duskline
                 float p = (l.axis == 1 ? who.x : who.z) * l.dir;
                 foreach (int i in l.cars) if (Mathf.Abs(Along(i) - p) < 14f) ListCar(i, l);
             }
-            rail.Nearby(this, who);
+            rail.Nearby(this, who); if (afloat && Mathf.Abs(who.x - ferry.x) < 14f && Mathf.Abs(who.z - ferry.z) < 32f) foreach (Box b in Decks) { lo.Add(ferry + b.lo); hi.Add(ferry + b.hi); vel.Add(sails); key.Add(FERRY); }
+        }
+
+        /// Playing together: the same cars in the same places as the friend who leads. Far off jumps there, a little off drifts there unnoticed.
+        public void Follow(double c, double r, float dt)
+        {
+            double Off(double to, double at, double loop) => G.PosMod(to - at + loop * 0.5, loop) - loop * 0.5;
+            double Step(double d) => Math.Abs(d) > 0.4 ? d : Math.Max(-0.03 * dt, Math.Min(0.03 * dt, d));
+            clock = G.PosMod(clock + Step(Off(c, clock, LOOP)), (double)LOOP); rail.time = G.PosMod(rail.time + Step(Off(r, rail.time, rail.period)), rail.period);
         }
 
         /// The frame has moved on by h seconds.
@@ -235,7 +245,7 @@ namespace Duskline
                     }
                 }
             }
-            rail.Raycast(this, o, inv);
+            rail.Raycast(this, o, inv); if (afloat) foreach (Box q in Decks) Slab(o, inv, ferry + q.lo, ferry + q.hi, FERRY);
             return hitKey >= 0;
         }
 

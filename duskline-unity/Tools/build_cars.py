@@ -1,9 +1,12 @@
-"""Models the traffic: sedan, estate, cab, truck and bus, each in three levels of detail. Writes Resources/Models/cars.bytes.
+"""Models the traffic: sedan, estate, cab, truck and bus, each in four levels of detail. Writes Resources/Models/cars.bytes.
 python build_cars.py [name ...]     needs numpy, scikit-image and Blender's bpy (pip install scikit-image bpy)
 Bodies are signed distance fields, so every edge gets a proper radius and every normal is exact; windows, lamps and
-panel gaps are then cut into the thinned-out mesh. Game axes: x across, y up, the car drives towards -z."""
+panel gaps are then cut into the thinned-out mesh. A level only drops what the next one is too far away to show:
+lamps, glass and grille keep their colours and their share of the surface, so a car does not change as it changes level.
+ Game axes: x across, y up, the car drives towards -z."""
 import os, struct, sys
 import numpy as np
+PATH = list(sys.path)          # bpy adds folders of its own, and on Windows the helpers below would find the wrong bpy in them
 import bpy, bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -80,10 +83,18 @@ class Body:
         s.kinds.append(col)
         for q in s.bm.faces:
             if test(q.calc_center_median(), q.normal): q[s.kind] = len(s.kinds) - 1
-    def triangles(s):
+    def triangles(s, lod):
+        if lod:                                                                                               # cutting leaves slivers: join what is flat enough for how far off it is seen
+            for q in s.bm.faces: q.material_index = q[s.kind]
+            bmesh.ops.dissolve_limit(s.bm, angle_limit=np.radians((0, 1.5, 6, 9)[lod]), use_dissolve_boundaries=False, verts=s.bm.verts[:], edges=s.bm.edges[:], delimit={'MATERIAL'})
         bmesh.ops.triangulate(s.bm, faces=s.bm.faces[:]); s.bm.normal_update(); out = []
         P = np.array([[v.co[:] for v in q.verts] for q in s.bm.faces], 'f8'); K = [q[s.kind] for q in s.bm.faces]; big = np.linalg.norm(np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]), axis=1) > 2e-7
         P, K = P[big], np.array(K)[big]; F = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]); F /= np.linalg.norm(F, axis=1, keepdims=True); at = P + (P.mean(1, keepdims=True) - P) * .12; e = 3e-3
+        for i in set(K.tolist()):                                                                            # a pane reflects as one sheet: the rounded edge it is cut from must not crease it
+            if s.kinds[i] != GLASS: continue
+            for g in (-1, 1):
+                q = (K == i) & (np.sign(P.mean(1)[:, 0]) == g) if np.abs(F[K == i][:, 0]).mean() > .6 else (K == i) if g > 0 else np.zeros(len(K), bool)
+                if q.any(): c = (P[q].min((0, 1)) + P[q].max((0, 1))) / 2; at[q] = c + (P[q] - c) * .72
         N = np.stack([s.field(*(at + e * np.eye(3)[k]).reshape(-1, 3).T) - s.field(*(at - e * np.eye(3)[k]).reshape(-1, 3).T) for k in range(3)], -1).reshape(-1, 3, 3); N /= np.maximum(np.linalg.norm(N, axis=-1, keepdims=True), 1e-9)
         bad = (N * F[:, None]).sum(-1) < .55; N[bad] = np.repeat(F[:, None], 3, 1)[bad]                      # exact normals, but never across a hard edge
         return P, N, np.array([s.kinds[k] for k in K], 'f8')
@@ -128,21 +139,24 @@ class Kit:
                     s.add([A], [B], co)
         return s
     def wheel(s, x, z, r, w, lod, style=0):
-        side = np.sign(x); m = np.array([x, r, z]); seg = (22, 11, 8)[lod]; rim = r * .69
-        if lod == 2: s.lathe(m, [(-w, r), (0, r), (0, rim), (0, 0)], [RUBBER, RUBBER, ALLOY], seg, side); return
+        side = np.sign(x); m = np.array([x, r, z]); seg = (22, 14, 10, 7)[lod]; rim = r * .69
+        if lod > 1: s.lathe(m, [(-w, r), (0, r), (0, rim), (0, 0)], [RUBBER, RUBBER, (.20, .20, .22, .5)], seg, side); return      # spokes and the dark between them, averaged
         # Tyre with a rounded shoulder, then a dished rim.
         tyre = [(-w, r * .93), (-w * .90, r), (-w * .12, r), (-.012, r * .975), (.004, r * .90), (.004, r * .80), (-.004, rim + .006)]
-        if lod == 1: s.lathe(m, [(-w, r), (-.02, r), (0, r * .92), (0, rim), (-.02, rim * .9), (.0, 0)], [RUBBER, RUBBER, RUBBER, ALLOY, (.24, .24, .26, .5)], seg, side); return
-        s.lathe(m, tyre, RUBBER, seg, side)
-        s.lathe(m, [(-.004, rim + .006), (.006, rim), (-.004, rim * .93), (-.075, rim * .88)], [ALLOY, ALLOY, (.16, .16, .18, .5)], seg, side)
-        s.lathe(m, [(-.075, rim * .88), (-.080, 0)], (.030, .030, .034, .75), seg, side); s.lathe(m, [(-.070, rim * .62), (-.066, rim * .60), (-.066, .05)], (.24, .23, .25, .5), 12, side)      # well, brake disc
+        if lod == 1: s.lathe(m, [(-w, r), (-.02, r), (0, r * .92), (0, rim), (-.05, rim * .9), (-.055, 0)], [RUBBER, RUBBER, RUBBER, ALLOY, (.030, .030, .034, .75)], seg, side)
+        else: s._rim(m, tyre, rim, seg, side)
         n = 5 if style == 0 else 8
         for k in range(n):
             for pair in ((-.13, .13) if style == 0 else (0,)):
                 a = 2 * np.pi * k / n; d = lambda t, rr, xx: m + np.array([side * xx, rr * np.cos(t), rr * np.sin(t)]); b = a + pair * 1.5; wd0, wd1 = (.17, .085) if style == 0 else (.24, .11)
                 p = [d(a + pair - wd0, rim * .22, .004), d(a + pair + wd0, rim * .22, .004), d(b + wd1, rim * .95, -.002), d(b - wd1, rim * .95, -.002)]; s.quad(*p, (side, 0, 0), ALLOY)
+                if lod: continue
                 for e, f, g in ((p[1], p[2], 1), (p[0], p[3], -1)): t = np.array([0, -np.sin(a), np.cos(a)]) * g; s.quad(e, f, f - np.array([side * .035, 0, 0]), e - np.array([side * .035, 0, 0]), t, (.20, .20, .22, .5))
-        s.lathe(m, [(-.02, rim * .26), (.006, rim * .24), (.012, rim * .12), (.012, 0)], [ALLOY, ALLOY, TRIM], 10, side)
+        s.lathe(m, [(-.02, rim * .26), (.006, rim * .24), (.012, rim * .12), (.012, 0)], [ALLOY, ALLOY, TRIM], (10, 6)[lod], side)
+    def _rim(s, m, tyre, rim, seg, side):
+        s.lathe(m, tyre, RUBBER, seg, side)
+        s.lathe(m, [(-.004, rim + .006), (.006, rim), (-.004, rim * .93), (-.075, rim * .88)], [ALLOY, ALLOY, (.16, .16, .18, .5)], seg, side)
+        s.lathe(m, [(-.075, rim * .88), (-.080, 0)], (.030, .030, .034, .75), seg, side); s.lathe(m, [(-.070, rim * .62), (-.066, rim * .60), (-.066, .05)], (.24, .23, .25, .5), 12, side)      # well, brake disc
 
 
 def arches(f, X, Y, Z, zs, r, w, side, low, lip=.016, k=.02):
@@ -188,156 +202,169 @@ def grow(poly, d):
 
 def saloon(kind, lod):
     est = kind == 'Wagon'; p = WAGON if est else SEDAN; w, r = p['w'], p['wheel']; g = p['cabin']; low = p['low']
-    b = Body(sedan_field(p), (-1.06, .1, -2.5), (1.06, g['roof'] + .08, 2.5), (3400, 700, 200)[lod], (.020, .026, .035)[lod]); k = Kit()
+    b = Body(sedan_field(p), (-1.06, .1, -2.5), (1.06, g['roof'] + .08, 2.5), (3400, 1400, 420, 150)[lod], (.020, .022, .030, .040)[lod]); k = Kit()
     up = lambda q, n: q.y > g['base'] - .02
     yb, yt = g['base'] + .045, g['roof'] - .095
     # Side windows: the rubber round them first, then the panes, then the posts.
     if est: sides = [[(-.80, yb), (.37, yb + .012), (.37, yt), (-.13, yt - .015), (-.30, yt - .07)], [(.45, yb + .012), (1.30, yb + .02), (1.30, yt - .005), (.45, yt)], [(1.40, yb + .02), (2.02, yb + .055), (1.90, yt - .035), (1.40, yt - .008)]]
     else: sides = [[(-.70, yb), (.36, yb + .012), (.36, yt + .012), (.02, yt - .004), (-.14, yt - .045)], [(.44, yb + .012), (1.42, yb + .030), (1.36, yb + .075), (1.04, yt - .055), (.82, yt - .010), (.44, yt + .011)]]
-    if lod < 2: b.mark('side', grow([(sides[0][0][0] - .03, yb), sides[-1][1], sides[-1][2], *sides[-1][3:-1], *( [(1.30, yt - .005)] if est else []), (.40, yt + (.0 if est else .012)), *sides[0][3:]], .020), BLACK, up, .3)
+    if lod < 3: b.mark('side', grow([(sides[0][0][0] - .03, yb), sides[-1][1], sides[-1][2], *sides[-1][3:-1], *( [(1.30, yt - .005)] if est else []), (.40, yt + (.0 if est else .012)), *sides[0][3:]], .020), BLACK, up, .3)
     for q in sides: b.mark('side', q, GLASS, up, .3)
     fx, bx = g['w'] - .115, g['w'] - .13; tx = g['w'] - g['tumble'] - .085
     scr = [(-fx, yb + .010), (fx, yb + .010), (tx, g['roof'] - .080), (-tx, g['roof'] - .080)]; back = [(-bx, yb + (.10 if est else .075)), (bx, yb + (.10 if est else .075)), (tx - .02, g['roof'] - .115), (-tx + .02, g['roof'] - .115)]
     for q, s in ((scr, -1), (back, 1)):
         at = lambda c, n, s=s: up(c, n) and n.z * s > .22 and (c.z < .1 if s < 0 else .5 < c.z and (est or c.z < 1.735))
-        if lod < 2: b.mark('front', grow(q, .022), BLACK, at, .22)
+        if lod < 3: b.mark('front', grow(q, .022), BLACK, at, .22)
         b.mark('front', q, GLASS, at, .22)
     nose, tail = (lambda q, n: q.z < -1.72 and n.z < .2), (lambda q, n: q.z > 1.72 and n.z > -.2)
     y = p['lip']; yl = y + (.115 if est else .075)
     # Face: grille, intake, lamps.
     gr = [(-.36, y - .10), (.36, y - .10), (.44, y + .045), (.40, y + .085), (-.40, y + .085), (-.44, y + .045)] if not est else [(-.42, y - .07), (.42, y - .07), (.48, y + .06), (.44, y + .15), (-.44, y + .15), (-.48, y + .06)]
-    if lod == 0: b.mark('front', grow(gr, .016), CHROME, nose)
+    if lod < 2: b.mark('front', grow(gr, .016), CHROME, nose)
     b.mark('front', gr, BLACK, nose)
-    if lod == 0:
+    if lod < 3: b.mark('front', [(-.58, .235 + (low - .2)), (.58, .235 + (low - .2)), (.64, .345 + (low - .2)), (-.64, .345 + (low - .2))], BLACK, nose)
+    if lod < 2:
         for t in np.linspace(gr[0][1] + .030, gr[3][1] - .030, 5 if est else 4): b.mark('front', [(-.40, t - .005), (.40, t - .005), (.40, t + .005), (-.40, t + .005)], (.20, .20, .22, .5), nose)
-        b.mark('front', [(-.58, .235 + (low - .2)), (.58, .235 + (low - .2)), (.64, .345 + (low - .2)), (-.64, .345 + (low - .2))], BLACK, nose); b.mark('front', [(.68, .33 + (low - .2)), (.80, .35 + (low - .2)), (.82, .47 + (low - .2)), (.72, .45 + (low - .2))], BLACK, nose, both=True)
+        b.mark('front', [(.68, .33 + (low - .2)), (.80, .35 + (low - .2)), (.82, .47 + (low - .2)), (.72, .45 + (low - .2))], BLACK, nose, both=True)
     lamp = [(.485, yl - .035), (.52, yl - .055), (.80, yl - .030), (.93, yl + .035), (.93, yl + .070), (.72, yl + .055), (.50, yl + .012)]
-    if lod == 0: b.mark('front', grow(lamp, .012), BLACK, nose, .05, both=True); b.mark('front', lamp, LENS, nose, .05, both=True); b.mark('front', [(.52, yl - .030), (.66, yl - .018), (.66, yl + .018), (.52, yl + .002)], HEAD, nose, .05, both=True); b.mark('front', [(.68, yl + .036), (.90, yl + .052), (.90, yl + .062), (.68, yl + .047)], HEAD, nose, .05, both=True)
-    else: b.mark('front', lamp, HEAD, nose, .05, both=True)
+    if lod < 2: b.mark('front', grow(lamp, .012), BLACK, nose, .05, both=True); b.mark('front', lamp, LENS, nose, .05, both=True); b.mark('front', [(.52, yl - .030), (.66, yl - .018), (.66, yl + .018), (.52, yl + .002)], HEAD, nose, .05, both=True); b.mark('front', [(.68, yl + .036), (.90, yl + .052), (.90, yl + .062), (.68, yl + .047)], HEAD, nose, .05, both=True)
+    else:
+        if lod == 2: b.mark('front', lamp, LENS, nose, .05, both=True)
+        b.mark('front', [(.52, yl - .030), (.74, yl - .012), (.74, yl + .026), (.52, yl + .004)], HEAD, nose, .05, both=True)
     # Back: lamps, a dark strip between them, the lower panel.
     ty = smooth(2.2, *p['belt']) - (.17 if not est else .22); rear = [(.44, ty - .045), (.94, ty - .035), (.94, ty + .060), (.44, ty + .042)] if not est else [(.62, ty - .10), (.98, ty - .08), (.98, ty + .16), (.72, ty + .15)]
-    if lod == 0: b.mark('front', [(-.45, ty - .030), (.45, ty - .030), (.45, ty + .034), (-.45, ty + .034)], BLACK, tail); b.mark('front', grow(rear, .010), BLACK, tail, .05, both=True)
-    b.mark('front', rear, TAIL if lod else WINE, tail, .05, both=True)
-    if lod == 0:
-        q = np.array(rear); m = q.mean(0); b.mark('front', [tuple(m + (a - m) * (.80, .42)) for a in q], TAIL, tail, .05, both=True)
+    if lod < 2: b.mark('front', [(-.45, ty - .030), (.45, ty - .030), (.45, ty + .034), (-.45, ty + .034)], BLACK, tail); b.mark('front', grow(rear, .010), BLACK, tail, .05, both=True)
+    if lod < 3: b.mark('front', rear, WINE, tail, .05, both=True)
+    q = np.array(rear); m = q.mean(0); b.mark('front', [tuple(m + (a - m) * (.80, .42)) for a in q], TAIL, tail, .05, both=True)
+    if lod < 2:
         b.mark('front', [(-.66, low + .02), (.66, low + .02), (.72, low + .17), (-.72, low + .17)], BLACK, tail)
         b.line('front', [(-.72, ty - .10), (.72, ty - .10)], .010, where=tail)
     # Sills, gaps, handles.
-    wells = lambda: [b.well(z, r, r + .0615, (26, 14)[lod]) for z in (-1.45, 1.45)] if lod < 2 else None
-    if lod < 2: b.mark('side', [(-1.45, low - .05), (1.45, low - .05), (1.45, low + (.12 if est else .065)), (-1.45, low + (.12 if est else .065))], TRIM if est else BLACK)
-    if est and lod == 0:
+    wells = lambda: [b.well(z, r, r + .0615, (26, 18, 12, 8)[lod]) for z in (-1.45, 1.45)]
+    if lod < 3: b.mark('side', [(-1.45, low - .05), (1.45, low - .05), (1.45, low + (.12 if est else .065)), (-1.45, low + (.12 if est else .065))], TRIM if est else BLACK)
+    if est and lod < 2:
         for z in (-1.45, 1.45):
-            a = np.linspace(-.18, np.pi + .18, 15); R0, R1 = r + .05, r + .115
+            a = np.linspace(-.18, np.pi + .18, (15, 9)[lod]); R0, R1 = r + .05, r + .115
             for a0, a1 in zip(a, a[1:]): b.mark('side', [(z + R0 * np.cos(a0), r + R0 * np.sin(a0)), (z + R1 * np.cos(a0), r + R1 * np.sin(a0)), (z + R1 * np.cos(a1), r + R1 * np.sin(a1)), (z + R0 * np.cos(a1), r + R0 * np.sin(a1))], TRIM, lambda q, n: q.y < 1.0, .3)
-    if lod == 0:
+    if lod < 2:
         d = lambda q, n: q.y < g['base'] + .06; top, bot = g['base'] + .035, low + (.13 if est else .085); gap = .011
         b.line('side', [(-.84, top - .01), (-.90, .62), (-.86, bot)], gap, where=d); b.line('side', [(.405, top), (.41, bot)], gap, where=d); b.line('side', [(-.86, bot), (.98, bot)], gap, where=d)
         b.line('side', [(1.50 if not est else 1.36, top + .02), (1.33, .82), (1.12, .62), (.98, bot)], gap, where=d)
-        b.line('top', [(.70, -2.02), (.755, -1.6), (.74, -1.02)], .010, where=lambda q, n: q.y > .6, both=True); b.line('front', [(-.72, y + (.125 if not est else .20)), (.72, y + (.125 if not est else .20))], .009, where=nose)
-        if not est: b.line('top', [(.70, 1.80), (.70, 2.22)], .010, where=lambda q, n: q.y > .8, both=True)
-        k.box((-.26, .385 + low - .2, p['f'] - .018), (.26, .495 + low - .2, p['f'] + .03), PLATE, .004); zz = np.linspace(2.0, 2.45, 400); o = np.zeros(400); z = zz[np.argmax(sedan_field(p)(o + .1, o + ty - .19, zz) > 0)]; k.box((-.26, ty - .245, z - .04), (.26, ty - .135, z + .012), PLATE, .004)
+        if lod == 0: b.line('top', [(.70, -2.02), (.755, -1.6), (.74, -1.02)], .010, where=lambda q, n: q.y > .6, both=True); b.line('front', [(-.72, y + (.125 if not est else .20)), (.72, y + (.125 if not est else .20))], .009, where=nose)
+        if not est and lod == 0: b.line('top', [(.70, 1.80), (.70, 2.22)], .010, where=lambda q, n: q.y > .8, both=True)
+    if lod < 3:
+        k.box((-.26, .385 + low - .2, p['f'] - .018), (.26, .495 + low - .2, p['f'] + .03), PLATE, 0 if lod else .004); zz = np.linspace(2.0, 2.45, 400); o = np.zeros(400); z = zz[np.argmax(sedan_field(p)(o + .1, o + ty - .19, zz) > 0)]; k.box((-.26, ty - .245, z - .04), (.26, ty - .135, z + .012), PLATE, 0 if lod else .004)
+    if lod < 2:
         for s in (-1, 1):
-            for z in (.18, 1.10): x = s * (w - .022); k.box((min(x, x + s * .030), p['crease'] + .10, z - .09), (max(x, x + s * .030), p['crease'] + .125, z + .09), PAINT if not est else CHROME, .008)
-            if est: k.box((s * .66 - .02, g['roof'] - .035, -.25), (s * .66 + .02, g['roof'] - .008, 1.85), CHROME, .008)
-            else: k.lathe(np.array([s * .52, .27, 2.20]), [(0, 0)], PAINT, 3, 1)
-        for s in (-1, 1): k.box((s * .20 - .008, yb - .012, -.98), (s * .20 + .30, yb + .0, -.96), BLACK)
+            for z in (.18, 1.10): x = s * (w - .022); k.box((min(x, x + s * .030), p['crease'] + .10, z - .09), (max(x, x + s * .030), p['crease'] + .125, z + .09), PAINT if not est else CHROME, 0 if lod else .008)
+            if est: k.box((s * .66 - .02, g['roof'] - .035, -.25), (s * .66 + .02, g['roof'] - .008, 1.85), CHROME, 0 if lod else .008)
+        for s in (-1, 1) if lod == 0 else (): k.box((s * .20 - .008, yb - .012, -.98), (s * .20 + .30, yb + .0, -.96), BLACK)
     wells()
     for s in (-1, 1):
         x, z, ym = s * (g['w'] + .01), sides[0][0][0] + .10, yb + .055
         if lod == 0: k.box((min(x, x + s * .06), ym - .05, z - .015), (max(x, x + s * .06), ym - .02, z + .03), BLACK)
-        if lod < 2: k.box((min(x + s * .035, x + s * .215), ym - .045, z - .045), (max(x + s * .035, x + s * .215), ym + .085, z + .050), PAINT, .032); k.quad((x + s * .05, ym - .03, z + .052), (x + s * .20, ym - .03, z + .052), (x + s * .20, ym + .07, z + .052), (x + s * .05, ym + .07, z + .052), (0, 0, 1), GLASS)
+        if lod < 3: k.box((min(x + s * .035, x + s * .215), ym - .045, z - .045), (max(x + s * .035, x + s * .215), ym + .085, z + .050), PAINT, (.032, .025, 0)[lod]); k.quad((x + s * .05, ym - .03, z + .052), (x + s * .20, ym - .03, z + .052), (x + s * .20, ym + .07, z + .052), (x + s * .05, ym + .07, z + .052), (0, 0, 1), GLASS)
         for z in (-1.45, 1.45): k.wheel(s * (w - .012), z, r, .225, lod, 1 if est else 0)
     if kind == 'Cab':
-        k.box((-.27, g['roof'] - .01, .20), (.27, g['roof'] + .155, .38), (1., .80, .42, .25), .03); 
+        k.box((-.27, g['roof'] - .01, .20), (.27, g['roof'] + .155, .38), (1., .80, .42, .25), .03 if lod < 2 else 0)
+        if lod == 2: b.mark('side', [(-.84, .80), (1.30, .80), (1.30, .89), (-.84, .89)], (.32, .31, .29, .75), lambda c, n: c.y < .93)      # the band below, seen from too far to count
         if lod < 2:                                                                     # a chequered band along the doors
-            n = 26 if lod == 0 else 13; q = lambda i: -.84 + i * 2.14 / n; h = .045
+            n = 26; q = lambda i: -.84 + i * 2.14 / n; h = .045
             for i in range(n):
                 for j in range(2): b.mark('side', [(q(i), .80 + j * h), (q(i + 1), .80 + j * h), (q(i + 1), .80 + j * h + h), (q(i), .80 + j * h + h)], BLACK if (i + j) % 2 else (.62, .60, .55, .75), lambda c, n: c.y < .93)
-    k.add(*b.triangles()); return k
+    k.add(*b.triangles(lod)); return k
 
 
 def truck(lod):
     def f(X, Y, Z):
         ax = np.abs(X); h = np.clip((Y - 1.22) / .95, 0, 1); side = ax - (1.0 - .07 * h ** 1.6 - .03 * step(.75, .45, Y)); fr = -(Z - (-3.37 + .10 * (ax / 1.) ** 3 + .30 * h ** 1.35 + .03 * step(.8, .5, Y))); c = smax(smax(side, fr, .09), smax(Z + 1.62, Y - 2.24 + .03 * ax ** 2, .05), .08)
         return arches(smax(c, .50 - Y, .04), X, Y, Z, (-2.42,), .45, .99, side, .50, k=.012)
-    b = Body(f, (-1.15, .3, -3.5), (1.15, 2.4, -1.45), (1300, 330, 90)[lod], (.020, .026, .035)[lod]); k = Kit()
-    if lod < 2: b.well(-2.42, .45, .512, (24, 12)[lod])
+    b = Body(f, (-1.15, .3, -3.5), (1.15, 2.4, -1.45), (1300, 640, 260, 220)[lod], (.020, .022, .030, .030)[lod]); k = Kit()
+    b.well(-2.42, .45, .512, (24, 16, 12, 8)[lod])
     nose = lambda q, n: n.z < -.15; scr = [(-.86, 1.32), (.86, 1.32), (.80, 2.02), (-.80, 2.02)]
-    if lod < 2: b.mark('front', grow(scr, .025), BLACK, nose)
+    if lod < 3: b.mark('front', grow(scr, .025), BLACK, nose)
     b.mark('front', scr, GLASS, nose); win = [(-3.02, 1.36), (-2.02, 1.36), (-2.02, 1.98), (-2.84, 1.98)]
-    if lod < 2: b.mark('side', grow(win, .022), BLACK, lambda q, n: q.y > 1.2, .4)
+    if lod < 3: b.mark('side', grow(win, .022), BLACK, lambda q, n: q.y > 1.2, .4)
     b.mark('side', win, GLASS, lambda q, n: q.y > 1.2, .4)
     b.mark('front', [(-.95, .52), (.95, .52), (.95, .74), (-.95, .74)], TRIM, nose)
     lamp = [(.56, .82), (.93, .82), (.95, .99), (.60, .99)]
-    if lod == 0: b.mark('front', grow(lamp, .015), BLACK, nose, .05, both=True); b.mark('front', lamp, LENS, nose, .05, both=True); b.mark('front', [(.62, .85), (.78, .85), (.78, .96), (.62, .96)], HEAD, nose, both=True)
-    else: b.mark('front', lamp, HEAD, nose, .05, both=True)
+    if lod < 2: b.mark('front', grow(lamp, .015), BLACK, nose, .05, both=True)
+    if lod < 3: b.mark('front', lamp, LENS, nose, .05, both=True)
+    b.mark('front', [(.62, .85), (.78, .85), (.78, .96), (.62, .96)], HEAD, nose, both=True)
     b.mark('front', [(-.46, .82), (.46, .82), (.52, 1.04), (-.52, 1.04)], BLACK, nose)
-    if lod == 0:
+    if lod < 2:
         for t in (.87, .92, .97): b.mark('front', [(-.44, t - .008), (.44, t - .008), (.44, t + .008), (-.44, t + .008)], GREY, nose)
         d = lambda q, n: q.y < 2.1; b.line('side', [(-3.06, 1.34), (-3.02, 1.10), (-2.98, .92)], .012, where=d); b.line('side', [(-1.94, 2.02), (-1.94, .62)], .012, where=d); b.line('front', [(-.86, 1.14), (.86, 1.14)], .010, where=nose)
         for s in (-1, 1): k.box((min(s * .985, s * 1.015), 1.16, -2.22), (max(s * .985, s * 1.015), 1.19, -2.04), BLACK, .005); k.box((s * .3 - .02, 1.30, -3.33), (s * .3 + .38, 1.315, -3.30), BLACK)
     # The box behind: panels, rails, a rolling door.
-    body = (.66, .64, .61, .75); rail = (.34, .33, .35, .75); k.box((-1.10, .74, -1.46), (1.10, 3.02, 3.42), body, 0 if lod == 2 else .035, '' if lod == 2 else '-x+x')
-    if lod < 2:                                                                         # the sides in panels: one big one would take its light from its corners alone
-        zs = [-1.44, *(np.arange(-1.0, 3.4, .49) + .245), 3.39] if lod == 0 else np.linspace(-1.44, 3.39, 4); ys = (.85, 1.1, 1.9, 2.7, 2.92)
-        for s in (-1, 1):
-            for z0, z1 in zip(zs, zs[1:]):
-                for a0, a1 in zip(ys, ys[1:]): k.quad((s * 1.10, a0, z0), (s * 1.10, a0, z1), (s * 1.10, a1, z1), (s * 1.10, a1, z0), (s, 0, 0), body)
-    if lod < 2:
+    body = (.66, .64, .61, .75); rail = (.34, .33, .35, .75); k.box((-1.10, .74, -1.46), (1.10, 3.02, 3.42), body, 0 if lod > 1 else .035, '-x+x')
+    # the sides in panels: one big one would take its light from its corners alone
+    zs = [-1.44, *(np.arange(-1.0, 3.4, .49) + .245), 3.39] if lod == 0 else np.linspace(-1.44, 3.39, 8 - 2 * lod) if lod < 3 else (-1.46, 1., 3.42); ys = (.85, 1.1, 1.9, 2.7, 2.92) if lod < 3 else (.74, 1.2, 3.02)
+    for s in (-1, 1):
+        for z0, z1 in zip(zs, zs[1:]):
+            for a0, a1 in zip(ys, ys[1:]): k.quad((s * 1.10, a0, z0), (s * 1.10, a0, z1), (s * 1.10, a1, z1), (s * 1.10, a1, z0), (s, 0, 0), body)
+    if lod < 3:
         for s in (-1, 1):
             for y0, y1 in ((.74, .84), (2.93, 3.03)): k.box((min(s * 1.095, s * 1.115), y0, -1.47), (max(s * 1.095, s * 1.115), y1, 3.43), rail)
-            if lod == 0:
+            if lod < 2:
                 for z in np.arange(-1.0, 3.4, .49): k.box((min(s * 1.095, s * 1.108), .84, z - .012), (max(s * 1.095, s * 1.108), 2.93, z + .012), body)
                 for z in np.arange(-1.2, 3.4, 1.1): k.box((min(s * 1.11, s * 1.122), .77, z - .04), (max(s * 1.11, s * 1.122), .81, z + .04), AMBER)
             k.box((min(s * .86, s * 1.12), .70, 3.40), (max(s * .86, s * 1.12), 3.03, 3.45), rail)
         for y0, y1 in ((.70, .80), (2.88, 3.03)): k.box((-1.1, y0, 3.40), (1.1, y1, 3.45), rail)
-        for q in range(9 if lod == 0 else 0): k.box((-.87, .80 + q * .232, 3.405), (.87, 1.032 + q * .232, 3.432), (.52, .51, .50, .75), .012)
-        k.box((-.5, .46, -1.5), (.5, .74, 3.3), BLACK); k.box((-1.05, .46, 3.36), (1.05, .56, 3.44), TRIM, .01)
-        for s in (-1, 1): k.box((s * .72 - .28, .40, -.75), (s * .72 + .28, .72, .25), ALLOY if s > 0 else TRIM, .05); k.box((min(s * .90, s * 1.0), 1.42, -3.22), (max(s * .90, s * 1.0), 1.46, -3.17), BLACK); k.box((min(s * 1.0, s * 1.20), 1.34, -3.27), (max(s * 1.0, s * 1.20), 1.80, -3.17), BLACK, .03)
+        for q in range(9 if lod < 2 else 0): k.box((-.87, .80 + q * .232, 3.405), (.87, 1.032 + q * .232, 3.432), (.52, .51, .50, .75), .012)
+        if lod == 2: k.quad((-.859, .801, 3.43), (.859, .801, 3.43), (.859, 2.879, 3.43), (-.859, 2.879, 3.43), (0, 0, 1), (.70, .69, .67, .75))      # its corners must show beside the frame, or pack() takes it for hidden; they are in its shade, hence the light paint
+    k.box((-.5, .46, -1.5), (.5, .74, 3.3), BLACK)
+    if lod < 3:
+        k.box((-1.05, .46, 3.36), (1.05, .56, 3.44), TRIM, 0 if lod else .01)
+        for s in (-1, 1): k.box((s * .72 - .28, .40, -.75), (s * .72 + .28, .72, .25), ALLOY if s > 0 else TRIM, .05 if lod < 2 else 0); k.box((min(s * .90, s * 1.0), 1.42, -3.22), (max(s * .90, s * 1.0), 1.46, -3.17), BLACK); k.box((min(s * 1.0, s * 1.20), 1.34, -3.27), (max(s * 1.0, s * 1.20), 1.80, -3.17), BLACK, .03 if lod < 2 else 0)
     for s in (-1, 1): k.box((s * .92 - .11, .60, 3.42), (s * .92 + .11, .70, 3.46), TAIL)
     for s in (-1, 1):
         k.wheel(s * .985, -2.42, .45, .28, lod, 1); k.wheel(s * 1.055, 1.95, .45, .52, lod, 1)
-    k.add(*b.triangles()); return k
+    k.add(*b.triangles(lod)); return k
 
 
 def bus(lod):
     def f(X, Y, Z):
         ax = np.abs(X); side = ax - (1.245 - .035 * np.clip((Y - 1.3) / 1.8, 0, 1) ** 2); fr = -(Z - (-5.68 + .16 * (ax / 1.25) ** 3 + .10 * np.clip((Y - 1.1) / 2, 0, 1) ** 2)); re = Z - (5.68 - .10 * (ax / 1.25) ** 3); c = smax(smax(side, fr, .12), smax(re, Y - 3.06 + .05 * ax ** 2, .10), .13)
         return arches(smax(c, .34 - Y, .04), X, Y, Z, (-3.55, 3.05), .48, 1.245, side, .34, lip=.0, k=.012)
-    b = Body(f, (-1.4, .2, -5.85), (1.4, 3.25, 5.85), (1800, 460, 110)[lod], (.030, .036, .045)[lod]); k = Kit()
+    b = Body(f, (-1.4, .2, -5.85), (1.4, 3.25, 5.85), (1800, 900, 330, 130)[lod], (.030, .032, .038, .045)[lod]); k = Kit()
     nose, tail = (lambda q, n: n.z < -.12), (lambda q, n: n.z > .12)
-    y0, y1 = 1.34, 2.56; band = [(-5.10, y0 - .03), (5.10, y0 - .03), (5.10, y1 + .03), (-5.10, y1 + .03)]; b.mark('side', band, BLACK if lod < 2 else GLASS, None, .5)
-    if lod < 2:
+    y0, y1 = 1.34, 2.56; band = [(-5.10, y0 - .03), (5.10, y0 - .03), (5.10, y1 + .03), (-5.10, y1 + .03)]; b.mark('side', band, BLACK if lod < 3 else GLASS, None, .5)
+    if lod < 3:
         for q in range(8): z = -5.06 + q * 1.27; b.mark('side', [(z, y0), (z + 1.215, y0), (z + 1.215, y1), (z, y1)], GLASS, None, .5)
-        if lod == 0:
+        if lod < 2:
             for q in range(8): z = -5.06 + q * 1.27; b.line('side', [(z + .01, y1 - .34), (z + 1.205, y1 - .34)], .022, BLACK, lambda q, n: abs(n.x) > .5)
         # Doors, on the kerb side only.
         for z in (-5.10, -.62):
             at = lambda q, n: q.x > 0
             b.mark('side', [(z, .42), (z + 1.26, .42), (z + 1.26, 2.62), (z, 2.62)], BLACK, at, .4)
             for e in (0, 1): b.mark('side', [(z + .05 + e * .60, .52), (z + .61 + e * .60, .52), (z + .61 + e * .60, 2.55), (z + .05 + e * .60, 2.55)], GLASS, at, .4)
-        b.mark('side', [(-5.75, .96), (5.75, .96), (5.75, 1.10), (-5.75, 1.10)], (.80, .42, .10, .75), lambda q, n: not (q.x > 0 and (-5.12 < q.z < -3.82 or -.64 < q.z < .66)), .3); b.mark('side', [(-5.75, .30), (5.75, .30), (5.75, .50), (-5.75, .50)], TRIM)
+        b.mark('side', [(-5.75, .30), (5.75, .30), (5.75, .50), (-5.75, .50)], TRIM)
+    if lod < 3: b.mark('side', [(-5.75, .96), (5.75, .96), (5.75, 1.10), (-5.75, 1.10)], (.80, .42, .10, .75), lambda q, n: not (q.x > 0 and (-5.12 < q.z < -3.82 or -.64 < q.z < .66)), .3)
+    else: [k.quad((x, .96, z0), (x, .96, z1), (x, 1.10, z1), (x, 1.10, z0), (x, 0, 0), (.80, .42, .10, .75)) for x, z0, z1 in ((-1.262, -5.4, 5.5), (1.262, -3.82, -.64), (1.262, .66, 5.5))]      # laid on: cut into so coarse a side it tears
     scr = [(-1.08, 1.12), (1.08, 1.12), (1.04, 2.48), (-1.04, 2.48)]
-    if lod < 2: b.mark('front', grow(scr, .035), BLACK, nose)
+    if lod < 3: b.mark('front', grow(scr, .035), BLACK, nose)
     b.mark('front', scr, GLASS, nose); b.mark('front', [(-1.0, 2.60), (1.0, 2.60), (.98, 2.92), (-.98, 2.92)], BLACK, nose); b.mark('front', [(-1.15, .34), (1.15, .34), (1.15, .62), (-1.15, .62)], TRIM, nose); b.mark('front', [(-1.15, .34), (1.15, .34), (1.15, .62), (-1.15, .62)], TRIM, tail)
     b.mark('front', [(-.92, 1.60), (.92, 1.60), (.90, 2.48), (-.90, 2.48)], GLASS, tail)
-    if lod == 0:
+    if lod > 1: b.mark('front', [(-.70, .72), (.70, .72), (.70, 1.32), (-.70, 1.32)], (.56, .56, .56, 1.), tail)                    # the vents, run together
+    if lod < 2:
         b.line('front', [(0, 1.12), (0, 2.48)], .03, where=nose); r = np.random.default_rng(5)
         for q in range(14):                                                    # the route, in dots
             if r.random() < .85: x = -.80 + q * .118; b.mark('front', [(x, 2.67), (x + .08, 2.67), (x + .08, 2.85), (x, 2.85)], (1., .52, .10, .25), nose)
         for q in range(6): b.mark('front', [(-.70, .72 + q * .11), (.70, .72 + q * .11), (.70, .77 + q * .11), (-.70, .77 + q * .11)], BLACK, tail)
-        b.mark('front', [(.62, .70), (1.12, .70), (1.12, .94), (.66, .94)], BLACK, nose, .05, both=True)
-    elif lod == 1: b.mark('front', [(-.8, 2.68), (.8, 2.68), (.8, 2.84), (-.8, 2.84)], (1., .52, .10, .25), nose)
+    else: b.mark('front', [(-.8, 2.68), (.8, 2.68), (.8, 2.84), (-.8, 2.84)], (.58, .30, .06, .25), nose)                    # the same dots, run together
+    if lod < 3: b.mark('front', [(.62, .70), (1.12, .70), (1.12, .94), (.66, .94)], BLACK, nose, .05, both=True)
     b.mark('front', [(.70, .75), (1.02, .75), (1.02, .89), (.70, .89)], HEAD, nose, .05, both=True); b.mark('front', [(.96, .80), (1.14, .80), (1.14, 1.22), (.96, 1.22)], TAIL, tail, .05, both=True)
-    if lod < 2: [b.well(z, .48, .542, (24, 12)[lod]) for z in (-3.55, 3.05)]
-    k.box((-.95, 3.02, -3.2), (.95, 3.22, 1.0), (.50, .50, .51, .75), 0 if lod == 2 else .05)
-    if lod == 0:
+    [b.well(z, .48, .542, (24, 16, 12, 8)[lod]) for z in (-3.55, 3.05)]
+    k.box((-.95, 3.02, -3.2), (.95, 3.22, 1.0), (.50, .50, .51, .75), 0 if lod > 1 else .05)
+    if lod < 2:
         for z in np.arange(-2.9, .8, .3): k.box((-.80, 3.215, z), (.80, 3.228, z + .16), TRIM)
-        k.box((-.7, 3.03, 2.2), (.7, 3.15, 3.6), (.50, .50, .51, .75), .04)
+    else: k.quad((-.80, 3.222, -2.9), (.80, 3.222, -2.9), (.80, 3.222, .66), (-.80, 3.222, .66), (0, 1, 0), (.26, .26, .27, .75))      # the vents, run together
+    if lod < 3: k.box((-.7, 3.03, 2.2), (.7, 3.15, 3.6), (.50, .50, .51, .75), .04 if lod < 2 else 0)
     for s in (-1, 1):
         for z in (-3.55, 3.05): k.wheel(s * 1.225, z, .48, .30 if z < 0 else .52, lod, 1)
-        if lod < 2: k.box((min(s * 1.12, s * 1.46), 2.36, -5.78), (max(s * 1.12, s * 1.46), 2.40, -5.70), BLACK); k.box((min(s * 1.34, s * 1.52), 1.96, -5.82), (max(s * 1.34, s * 1.52), 2.38, -5.72), BLACK, .04)
-    k.add(*b.triangles()); return k
+        if lod < 3: k.box((min(s * 1.12, s * 1.46), 2.36, -5.78), (max(s * 1.12, s * 1.46), 2.40, -5.70), BLACK); k.box((min(s * 1.34, s * 1.52), 1.96, -5.82), (max(s * 1.34, s * 1.52), 2.38, -5.72), BLACK, .04 if lod < 2 else 0)
+    k.add(*b.triangles(lod)); return k
 
 
 def pack(k, name, rays):
@@ -359,7 +386,7 @@ def pack(k, name, rays):
 
 
 MAKE = {'Sedan': lambda l: saloon('Sedan', l), 'Wagon': lambda l: saloon('Wagon', l), 'Cab': lambda l: saloon('Cab', l), 'Truck': truck, 'Bus': bus}
-def one(name): bpy.ops.wm.read_factory_settings(use_empty=True); return [pack(MAKE[name](l), f'{name} {l}', (56, 48, 32)[l]) for l in range(3)]
+def one(name): bpy.ops.wm.read_factory_settings(use_empty=True); return [pack(MAKE[name](l), f'{name} {l}', (56, 48, 40, 32)[l]) for l in range(4)]
 def split(data):
     """The packed meshes of a file, by name."""
     out, at = {}, 8
@@ -369,6 +396,7 @@ def split(data):
 if __name__ == '__main__':
     from concurrent.futures import ProcessPoolExecutor
     names = sys.argv[1:] or list(MAKE); have = split(open(OUT, 'rb').read()) if sys.argv[1:] and os.path.exists(OUT) else {}
+    sys.path[:] = PATH
     with ProcessPoolExecutor(4) as ex:
         for name, r in zip(names, ex.map(one, names)): have.update({f'{name} {l}': q for l, q in enumerate(r)})
-    parts = [have[f'{n} {l}'] for n in MAKE for l in range(3)]; open(OUT, 'wb').write(b'DSKC' + struct.pack('<i', len(parts)) + b''.join(parts))
+    parts = [have[f'{n} {l}'] for n in MAKE for l in range(4)]; open(OUT, 'wb').write(b'DSKC' + struct.pack('<i', len(parts)) + b''.join(parts))

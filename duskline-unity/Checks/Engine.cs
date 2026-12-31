@@ -27,6 +27,7 @@ namespace UnityEngine
 
     public struct Vector3 : IEquatable<Vector3>
     {
+        public static Vector3 MoveTowards(Vector3 a, Vector3 b, float most) { Vector3 d = b - a; float l = d.magnitude; return l <= most || l == 0f ? b : a + d / l * most; }
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
         public Vector3(float x, float y) { this.x = x; this.y = y; z = 0; }
@@ -92,6 +93,8 @@ namespace UnityEngine
         public float x, y, z, w;
         public Quaternion(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; }
         public static Quaternion identity => new Quaternion(0, 0, 0, 1);
+        static Quaternion Axis(float x, float y, float z, float d) { float h = d * 0.00872664626f, s = (float)Math.Sin(h); return new Quaternion(x * s, y * s, z * s, (float)Math.Cos(h)); }
+        public static Quaternion Euler(float x, float y, float z) => Axis(0, 1, 0, y) * Axis(1, 0, 0, x) * Axis(0, 0, 1, z);
         public static Quaternion operator *(Quaternion a, Quaternion b) => new Quaternion(
             a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y + a.y * b.w + a.z * b.x - a.x * b.z,
             a.w * b.z + a.z * b.w + a.x * b.y - a.y * b.x, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z);

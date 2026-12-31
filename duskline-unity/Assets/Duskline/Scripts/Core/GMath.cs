@@ -13,7 +13,12 @@ namespace Duskline
         public static float PosMod(float x, float m) { float r = x % m; return r < 0f ? r + m : r; }
         public static double PosMod(double x, double m) { double r = x % m; return r < 0.0 ? r + m : r; }
         public static float Sign(float x) => x > 0f ? 1f : x < 0f ? -1f : 0f;
+        /// l as it is, but over the last bit it only creeps up to most: an arm or a leg that locks straight throws its elbow or knee about.
+        public static float Soft(float l, float most, float soft) => l < most - soft ? l : most - soft * Mathf.Exp((most - soft - l) / soft);
         public static float Ease(float dt, float rate) => 1f - Mathf.Exp(-dt * rate);
+        /// A spring that never overshoots: it starts and stops without a jerk, where Ease starts with one. w: about 5/w seconds to get there.
+        public static Vector3 Settle(Vector3 x, ref Vector3 v, Vector3 to, float w, float dt) { Vector3 d = x - to, t = (v + d * w) * dt; float e = Mathf.Exp(-w * dt); v = (v - t * w) * e; return to + (d + t) * e; }
+        public static float Settle(float x, ref float v, float to, float w, float dt) { float d = x - to, t = (v + d * w) * dt, e = Mathf.Exp(-w * dt); v = (v - t * w) * e; return to + (d + t) * e; }
         public static float Flat(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.z * v.z);
         public static float Len(Vector3 v) => Mathf.Sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
         public static Vector3 Norm(Vector3 v) { float l = Len(v); return l > 0f ? v / l : Vector3.zero; }

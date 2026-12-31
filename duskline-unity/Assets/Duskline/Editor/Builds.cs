@@ -44,17 +44,27 @@ namespace Duskline.Setup
     class NoEyeTracking : UnityEditor.Android.IPostGenerateGradleAndroidProject
     {
         public int callbackOrder => 1000;
+        const string ANDROID = "http://schemas.android.com/apk/res/android";
 
         public void OnPostGenerateGradleAndroidProject(string library)
         {
+            if (Link.READY) Ask(Path.Combine(library, "src", "main", "AndroidManifest.xml"), "android.permission.CHANGE_WIFI_MULTICAST_STATE");       // friends on the same Wi-Fi: see Main.Ears
             string path = Path.Combine(library, "xrmanifest.androidlib", "AndroidManifest.xml");
             if (!File.Exists(path)) return;
             var doc = new System.Xml.XmlDocument(); doc.Load(path);
             var gone = new System.Collections.Generic.List<System.Xml.XmlNode>();
             foreach (System.Xml.XmlNode n in doc.DocumentElement.ChildNodes)
-                if (n is System.Xml.XmlElement e && e.GetAttribute("name", "http://schemas.android.com/apk/res/android").IndexOf("eye_tracking", StringComparison.OrdinalIgnoreCase) >= 0) gone.Add(e);
+                if (n is System.Xml.XmlElement e && e.GetAttribute("name", ANDROID).IndexOf("eye_tracking", StringComparison.OrdinalIgnoreCase) >= 0) gone.Add(e);
             foreach (System.Xml.XmlNode n in gone) doc.DocumentElement.RemoveChild(n);
             if (gone.Count > 0) doc.Save(path);
+        }
+
+        static void Ask(string path, string permission)
+        {
+            var doc = new System.Xml.XmlDocument(); doc.Load(path);
+            foreach (System.Xml.XmlNode n in doc.DocumentElement.ChildNodes) if (n is System.Xml.XmlElement e && e.GetAttribute("name", ANDROID) == permission) return;
+            System.Xml.XmlElement ask = doc.CreateElement("uses-permission"); ask.SetAttribute("name", ANDROID, permission);
+            doc.DocumentElement.AppendChild(ask); doc.Save(path);
         }
     }
 }

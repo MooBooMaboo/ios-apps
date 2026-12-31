@@ -29,6 +29,7 @@ namespace Duskline
                 glow.i.AddRange(new[] { k, k + 2, k + 1, k, k + 3, k + 2 });
             }
             foreach (City.Lamp l in city.lamps) Halo(new Vector3(l.x + l.side * 1.8f, 6.93f, l.z), new Color(1.0f, 0.60f, 0.28f, 1f), 1.5f);
+            foreach (Vector3 at in city.hanging) Halo(at, new Color(1.0f, 0.66f, 0.34f, 1f), 2.2f);
             foreach (City.Fitting f in city.fittings)
                 if (f.kind == Fit.Signal) { var b = new Basis(G.Up, f.yaw); foreach (Vector3 q in new[] { new Vector3(-4.7f, 5.3f, 0.3f), new Vector3(-2.0f, 5.05f, 0.3f) }) Halo(f.at + b * q, new Color(1.0f, 0.50f, 0.10f, 0.25f), 0.7f); }
             Mesh m = Bind(glow, "Halos"); Looks.Always(m);

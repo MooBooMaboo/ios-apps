@@ -20,8 +20,42 @@ namespace Duskline
         /// put it there to wear it, delete it to get the game's own suit back.
         static T Worn<T>(string path) where T : Object { T t = Resources.Load<T>("OtherSuit/" + path); return t != null ? t : Resources.Load<T>(path); }
 
+        /// Plain painted shapes, by name: what Tools/build_cars.py and build_web.py write.
+        public static Dictionary<string, Mesh> Shapes(string path)
+        {
+            if (_shapes.TryGetValue(path, out Dictionary<string, Mesh> all) && Alive(all)) return all;
+            _shapes[path] = all = new Dictionary<string, Mesh>(); TextAsset file = Resources.Load<TextAsset>("Models/" + path);
+            if (file == null) { Debug.LogError("Duskline: Resources/Models/" + path + ".bytes is missing; run its script in Tools"); return all; }
+            using (var r = new BinaryReader(new MemoryStream(file.bytes)))
+            {
+                r.ReadInt32(); int n = r.ReadInt32();
+                for (int k = 0; k < n; k++)
+                {
+                    string name = Word(r); int nv = r.ReadInt32(), ni = r.ReadInt32();
+                    var idx = new int[ni]; for (int q = 0; q < ni; q++) idx[q] = r.ReadUInt16();
+                    var v = new Vector3[nv]; for (int q = 0; q < nv; q++) v[q] = U.Pos(V3(r));
+                    var m = new Vector3[nv]; for (int q = 0; q < nv; q++) m[q] = U.Pos(V3(r));
+                    var c = new Color32[nv]; for (int q = 0; q < nv; q++) c[q] = new Color32(r.ReadByte(), r.ReadByte(), r.ReadByte(), r.ReadByte());
+                    var mesh = all[name] = new Mesh { name = name }; mesh.SetVertices(v); mesh.SetNormals(m); mesh.SetColors(c); mesh.SetTriangles(idx, 0); mesh.RecalculateBounds(); mesh.UploadMeshData(true);
+                }
+            }
+            return all;
+        }
+
+        // Read once: friends wear the same meshes.
+        static readonly Dictionary<string, Dictionary<string, Mesh>> _shapes = new Dictionary<string, Dictionary<string, Mesh>>(); static readonly Dictionary<string, Pack> _read = new Dictionary<string, Pack>();
+        static bool Alive(Dictionary<string, Mesh> all) { foreach (Mesh m in all.Values) return m != null; return false; }
+
         public Pack(string path)
         {
+            if (_read.TryGetValue(path, out Pack had) && Alive(had.meshes))
+            {
+                foreach (Bone b in had.bones) { bone[b.name] = bones.Count; bones.Add(new Bone { name = b.name, parent = b.parent, at = b.at, turn = b.turn }); }
+                foreach (KeyValuePair<string, Mesh> m in had.meshes) meshes[m.Key] = m.Value;
+                _skinned.UnionWith(had._skinned);
+                return;
+            }
+            _read[path] = this;
             TextAsset file = Worn<TextAsset>("Models/" + path);
             if (file == null) { Debug.LogError("Duskline: model " + path + " is missing from Resources/Models"); return; }
             using (var r = new BinaryReader(new MemoryStream(file.bytes)))

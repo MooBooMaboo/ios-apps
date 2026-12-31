@@ -14,10 +14,13 @@ namespace Duskline
         readonly List<int> _stamp = new List<int>();
         int _tick;
         public Movers movers;                 // cars and trains, if this world has any
+        public readonly Strands webs;         // left behind by people
         public float top = float.NegativeInfinity;   // nothing is built above this
 
         // Last raycast result
         public float hitT; public Vector3 hitN; public int hitBox = -1;
+
+        public SolidWorld() { webs = new Strands(this); }
 
         static int Cell(float v) => Mathf.FloorToInt(v / CELL);
 
@@ -101,7 +104,7 @@ namespace Duskline
                     }
         }
 
-        public float FloorBelow(Vector3 p) => Raycast(p, G.Down, 1000f) ? p.y - hitT : -1000f;
+        public float FloorBelow(Vector3 p, bool thin = false) => Raycast(p, G.Down, 1000f, thin) ? p.y - hitT : -1000f;
 
         readonly List<int> _tmp = new List<int>();
         public bool Contains(Vector3 p)

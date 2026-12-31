@@ -16,3 +16,13 @@
 # A suit you drop in for yourself stays on your own computer
 /Assets/Duskline/Resources/OtherSuit/
 /Assets/Duskline/Resources/OtherSuit.meta
+# Nor does music you drop in: the build that plays once, and the part that goes round
+/Assets/Duskline/Resources/OwnMusic/
+/Assets/Duskline/Resources/OwnMusic.meta
+# Nor do sounds you drop in: punch0.. and heavy0.. replace the built-in hits
+/Assets/Duskline/Resources/OwnSounds/
+/Assets/Duskline/Resources/OwnSounds.meta
+# Notes that stay on your own computer
+/HANDOFF.md
+/GUIDE.md
+/Private/

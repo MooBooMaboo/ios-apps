@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.IO;
 using UnityEngine;
 
 namespace Duskline
@@ -61,36 +60,9 @@ namespace Duskline
         /// The modelled cars, made by Tools/build_cars.py: [kind, level], finest first.
         public static Mesh[,] Cars()
         {
-            var all = new Mesh[5, 3]; TextAsset file = Resources.Load<TextAsset>("Models/cars");
-            if (file == null) { Debug.LogError("Duskline: Resources/Models/cars.bytes is missing; run Tools/build_cars.py"); return all; }
-            using (var r = new BinaryReader(new MemoryStream(file.bytes)))
-            {
-                r.ReadInt32(); int n = r.ReadInt32();
-                for (int k = 0; k < n; k++)
-                {
-                    string name = System.Text.Encoding.UTF8.GetString(r.ReadBytes(r.ReadByte())); int nv = r.ReadInt32(), ni = r.ReadInt32();
-                    var idx = new int[ni]; for (int q = 0; q < ni; q++) idx[q] = r.ReadUInt16();
-                    Vector3 Read() { float x = r.ReadSingle(), y = r.ReadSingle(), z = r.ReadSingle(); return U.Pos(new Vector3(x, y, z)); }
-                    var v = new Vector3[nv]; for (int q = 0; q < nv; q++) v[q] = Read();
-                    var m = new Vector3[nv]; for (int q = 0; q < nv; q++) m[q] = Read();
-                    var c = new Color32[nv]; for (int q = 0; q < nv; q++) { byte a = r.ReadByte(), b = r.ReadByte(), d = r.ReadByte(); c[q] = new Color32(a, b, d, r.ReadByte()); }
-                    var mesh = new Mesh { name = name }; mesh.SetVertices(v); mesh.SetNormals(m); mesh.SetColors(c); mesh.SetTriangles(idx, 0); mesh.RecalculateBounds(); mesh.UploadMeshData(true);
-                    string[] part = name.Split(' ');
-                    all[(int)(Movers.Kind)System.Enum.Parse(typeof(Movers.Kind), part[0]), int.Parse(part[1])] = mesh;
-                }
-            }
+            var all = new Mesh[5, Traffic.LEVELS];
+            foreach (var m in Pack.Shapes("cars")) { string[] part = m.Key.Split(' '); all[(int)(Movers.Kind)System.Enum.Parse(typeof(Movers.Kind), part[0]), int.Parse(part[1])] = m.Value; }
             return all;
-        }
-
-        /// Far away a car is two boxes and its lamps.
-        public static Mesh CarFar(Movers.Kind kind)
-        {
-            var k = new MeshKit(); Box[] s = Movers.Shapes[(int)kind];
-            k.Span(s[0].lo, s[0].hi, Paint);
-            if (s.Length > 1) k.Span(s[1].lo, s[1].hi, kind == Movers.Kind.Truck ? C(0.62f, 0.60f, 0.58f, 0.75f) : Glass);
-            float z0 = s[0].lo.z, z1 = s[s.Length - 1].hi.z > s[0].hi.z ? s[1].hi.z : s[0].hi.z, w = s[0].hi.x;
-            for (int q = -1; q <= 1; q += 2) k.Box(V(0.36f, 0.16f, 0.06f), V(q * w * 0.68f, 0.70f, z0 - 0.02f), Head).Box(V(0.36f, 0.14f, 0.06f), V(q * w * 0.68f, 0.78f, z1 + 0.02f), Tail);
-            return k.Done(kind + " far");
         }
 
         /// One hollow train car, its middle at x = 0, z = 0. Doors are separate.

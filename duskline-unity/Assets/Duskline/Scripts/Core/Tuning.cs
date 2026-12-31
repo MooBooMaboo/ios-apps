@@ -33,6 +33,56 @@ namespace Duskline
         public const float YANK_THRESHOLD = 1.1f;
         public const float YANK_GAIN = 2.4f;
 
+        // Web zip: a really hard yank and the line hauls you in, up to the tension limit above
+        public const float ZIP_FROM = 4.2f;          // m/s of arm speed away from the anchor. Lower = easier to set off
+        public const float ZIP_STROKE = 0.15f;       // metres the arm must pull that fast, so a tracking glitch never does it
+        public const float ZIP_TIME = 0.35f;         // seconds of pull
+        public const float ZIP_SPEED = 32f;          // fastest it brings you towards the anchor
+        public const float ZIP_EASE = 1f;            // and never more than this many times the distance left, so it lets go before the wall
+        public const float ZIP_HOP = 4f;             // off your feet first, instead of scraping along the street
+
+        // Wrapping, and webs left behind
+        public const int MAX_BENDS = 40;             // corners one line may lie round: ten times round a tower
+        public const int WEBS = 12;                  // left behind at once; the oldest goes first
+        public const float WEB_TIE = 1.6f;           // how far from your hand a wall or floor may be to tie the web to
+        public const float WEB_REACH = 0.5f;         // a web is thin, so easier to catch than a ledge
+        public const float WEB_HANG = 0.15f;         // steeper than this and one hand slides down it; two hands always hold
+        public const float WEB_DRAG = 0.012f;
+        public const float WEB_BRAKE = 30f;          // how hard it slows you before the end
+
+        // Throw: your arm going forward as you let go
+        public const float THROW_GAIN = 0.2f;        // most it adds, as a share of your speed
+        public const float THROW_FROM = 1.2f, THROW_FULL = 4.5f;      // m/s of arm along your path
+        public const float THROW_TIME = 0.15f;       // spread over this long, so it is a push and not a jolt
+
+        // Slingshot: feet on the ground, both lines out, step back, let go of both
+        public const float SLING_FULL = 3.2f;        // metres back for the whole launch
+        public const float SLING_SPEED = 38f;
+        public const float SLING_TIME = 0.42f;
+        public const float SLING_GRACE = 0.2f;       // seconds the second hand may be late
+        public const float SLING_LIFT = 0.45f;       // at least this steep
+
+        // Arms in the air
+        public const float DIVE_PULL = 10f;          // extra fall with your arms at your sides
+        public const float GLIDE_SINK = 10f;         // fall speed with your arms out wide
+        public const float GLIDE_LIFT = 27f;         // how hard it brakes towards that
+        public const float GLIDE_PUSH = 6f, GLIDE_SPEED = 20f, GLIDE_TURN = 0.9f;
+
+        // Wall run
+        public const float WALL_RUN_FROM = 6f;       // along the wall, to get onto it with your arms alone
+        public const float WALL_RUN_SPEED = 11f;
+        public const float WALL_RUN_LIFT = 9f;       // how fast you go up it with the stick held into the wall
+        public const float WALL_RUN_GAP = 0.45f;
+        public const float WALL_JUMP_OUT = 7.5f, WALL_JUMP_UP = 7f;
+        // Straight up a wall: it is your floor until you run off the top
+        public const float CLIMB_SPEED = 12f, CLIMB_MAX = 30f, CLIMB_FROM = 7f;
+        public const float CLIMB_OUT = 14f;          // slowest you fly off the top
+        public const float HAUL_GAIN = 13f;          // speed for every metre your arm pulls on a web up there
+        public const float PERCH_PULL = 6.5f, PERCH_WALK = 2.6f, PERCH_CATCH = 0.7f;      // how briskly you swing up onto a web, walk along it, and how near one your feet find it
+
+        // To somebody, on two webs
+        public const float DASH_SPEED = 20f, DASH_EASE = 7f, DASH_PULL = 150f;
+
         // Ground guard: shortens the line on the way down so the arc clears the street
         public const float GUARD_CLEARANCE = 3.2f;
         public const float GUARD_RATE = 16f;
@@ -59,6 +109,7 @@ namespace Duskline
         public const float RUN_ACCEL = 45f;
         public const float SLIDE_DECEL = 7f;
         public const float JUMP = 7.5f;
+        public const float STEP = 0.30f;             // kerbs and steps up to here you just walk up and down
         public const float CLIMB_REACH = 0.30f;      // how far from your fist something may be and still be grabbed
         public const float VAULT_GAIN = 1.5f;        // letting go of a hold throws you this much harder than you pulled
         public const float BODY_RADIUS = 0.32f;

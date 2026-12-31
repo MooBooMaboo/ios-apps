@@ -1,6 +1,6 @@
 Shader "Duskline/Panel"
 {
-    // Menus, HUD and map, one draw each. uv1: kind (0 box, 1 letters, 2 map), then half width, half height, corner radius; uv2.x = outline width of a box, or how much fatter to draw a letter. Colours are linear and go out as they are.
+    // Menus, HUD and map, one draw each. uv1: kind (0 box, 1 letters, 2 round map, 3 square map), then half width, half height, corner radius; uv2.x = outline width of a box, or how much fatter to draw a letter. Colours are linear and go out as they are.
     Properties
     {
         _FontTex ("Letters (distance field)", 2D) = "black" {}
@@ -59,6 +59,7 @@ Shader "Duskline/Panel"
                 else
                 {
                     float3 m = SAMPLE_TEXTURE2D(_MapTex, sampler_MapTex, i.uv).rgb;
+                    if (i.box.x > 2.5) return float4(m * c.rgb, c.a * _Alpha);
                     float d = length(i.line_) - 1.0;
                     c = float4(m * c.rgb, c.a * saturate(0.5 - d / max(fwidth(d), 1e-5)) * lerp(1.0, 0.75, smoothstep(-0.5, 0.0, d)));
                 }

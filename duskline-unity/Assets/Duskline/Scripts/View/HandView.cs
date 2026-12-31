@@ -50,7 +50,7 @@ namespace Duskline
         readonly Pack _pack; readonly Transform _arm, _rotor; readonly Material _glove, _sleeve;
         readonly int[] _bones = new int[30]; readonly Quaternion[] _rest; readonly int _cuff;
         readonly float[] _x = new float[21], _v = new float[21];
-        Pose _from = Pose.Rest; float _since = 9f, _heldV, _clock, _glow = 1f, _turn;
+        Pose _from = Pose.Rest; float _since = 9f, _heldV, _clock, _glow = 1f, _turn; public float lit;          // lit: this is the hand to hit with
         Vector3 _kick, _kickV, _twist, _twistV;
         Quaternion _bend = Quaternion.identity;
 
@@ -97,6 +97,8 @@ namespace Duskline
         /// grip: the controller's pose. trigger, squeeze, wind: 0..1. wantsLine: the fist holds it.
         public void Update(float dt, in Xform grip, float trigger, float squeeze, float wind, bool wantsLine, float tension)
         {
+            // Fingers are stiff springs: at ten frames a second they fly apart for good unless they get there in small steps.
+            while (dt > 0.02f) { Update(0.0167f, grip, trigger, squeeze, wind, wantsLine, tension); dt -= 0.0167f; }
             _clock += dt; _since += dt;
             const float w = 260f;
             _kickV += (_kick * (-w * 1.4f) - _kickV * 24f) * dt; _kick += _kickV * dt;
@@ -136,7 +138,7 @@ namespace Duskline
             _turn = Mathf.Repeat(_turn + rotorSpeed * dt, G.Tau);
             _rotor.localRotation = U.Rot(G.Around(G.Right, _turn));
             _glow = Mathf.Lerp(_glow, 1f + 0.5f * tension, G.Ease(dt, 7f));
-            _glove.SetFloat("_Glow", _glow); _sleeve.SetFloat("_Glow", _glow); _sleeve.SetFloat("_Gauge", tension);
+            _glove.SetFloat("_Glow", _glow + 3f * lit); _sleeve.SetFloat("_Glow", _glow); _sleeve.SetFloat("_Gauge", tension);
         }
 
         void Apply()
@@ -164,13 +166,16 @@ namespace Duskline
             }
         }
 
+        /// A last nudge, relative to the rig.
+        public void Move(in Xform by) { at = by * at; U.PutLocal(root, at); }
+
         /// Finds the elbow between the wrist and a shoulder, and turns the forearm to it. All relative to the rig.
         /// Returns how far the hand is out of reach.
         public float Reach(Vector3 shoulder, in Basis torso, float dt, float scale)
         {
             wrist = at * Side(WRIST);
             float a = UPPER * scale, b = FORE;
-            Vector3 d = wrist - shoulder; float full = G.Len(d), l = Mathf.Clamp(full, 0.12f, (a + b) * 0.995f);
+            Vector3 d = wrist - shoulder; float full = G.Len(d), l = Mathf.Max(0.12f, G.Soft(full, (a + b) * 0.998f, 0.07f));
             Vector3 u = G.Norm(d);
             float along = (a * a - b * b + l * l) / (2f * l);
             // Elbows hang down and out, and swing behind you when the hand is high.

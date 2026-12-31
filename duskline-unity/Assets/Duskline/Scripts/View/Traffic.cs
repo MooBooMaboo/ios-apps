@@ -6,12 +6,13 @@ namespace Duskline
     /// Draws the cars and trains where Movers says they are.
     public class Traffic
     {
-        const int LEVELS = 4; const float FAR = 620f;
-        static readonly float[] Reach = { 17f, 55f, 190f, FAR };          // metres each level is good for; the last is a pair of boxes
+        public const int LEVELS = 4; const float FAR = 620f;
+        static readonly float[] Reach = { 20f, 60f, 160f, FAR };          // metres each level is good for
         readonly Movers m;
         readonly Mesh[] _mesh = new Mesh[5 * LEVELS], _under = new Mesh[5];
         readonly Material _paint, _shade;
         readonly List<Matrix4x4>[] _at = new List<Matrix4x4>[5 * LEVELS], _shadeAt = new List<Matrix4x4>[5];
+        readonly int[] _level;                                               // what each car was drawn as last
         readonly List<Vector4>[] _tint = new List<Vector4>[5 * LEVELS];
         readonly MaterialPropertyBlock _block = new MaterialPropertyBlock();
         readonly Transform[] _cars = new Transform[Movers.Rail.CARS * 2];
@@ -28,13 +29,13 @@ namespace Duskline
 
         public Traffic(Movers movers, Transform root)
         {
-            m = movers;
+            m = movers; _level = new int[m.kind.Count];
             _paint = Looks.Make("Car"); _paint.enableInstancing = true; _shade = Looks.Make("Under"); _shade.enableInstancing = true;
             Mesh[,] cars = Wheels.Cars();
             for (int k = 0; k < 5; k++)
             {
                 _under[k] = Wheels.Under((Movers.Kind)k); _shadeAt[k] = new List<Matrix4x4>(128);
-                for (int q = 0; q < LEVELS; q++) { int at = k * LEVELS + q; _mesh[at] = q < 3 && cars[k, q] != null ? cars[k, q] : Wheels.CarFar((Movers.Kind)k); _at[at] = new List<Matrix4x4>(64); _tint[at] = new List<Vector4>(256); }
+                for (int q = 0; q < LEVELS; q++) { int at = k * LEVELS + q; _mesh[at] = cars[k, q]; _at[at] = new List<Matrix4x4>(64); _tint[at] = new List<Vector4>(256); }
             }
             Material train = Looks.Make("Car"); train.SetFloat("_Inside", 1f); train.SetVector("_Tint", new Vector4(1, 1, 1, 1));
             Material pane = Looks.Make("Pane");
@@ -54,6 +55,14 @@ namespace Duskline
             return Paints[(int)(rnd * 977f) % Paints.Length];
         }
 
+        /// Which level to draw at this distance. A car keeps the one it has until it is well past the line, so none flickers on it.
+        public static int Level(int now, float dist)
+        {
+            while (now < LEVELS - 1 && dist > Reach[now] * 1.06f) now++;
+            while (now > 0 && dist < Reach[now - 1] * 0.94f) now--;
+            return now;
+        }
+
         /// eye and look in game space.
         public void Draw(Vector3 eye, Vector3 look)
         {
@@ -69,8 +78,8 @@ namespace Duskline
                 int k = (int)m.kind[i], turn = l.axis == 0 ? (l.dir < 0f ? 0 : 1) : (l.dir > 0f ? 2 : 3);
                 Matrix4x4 pose = Matrix4x4.TRS(U.Pos(at), Turns[turn], Vector3.one);
                 Vector4 tint = PaintOf(m.kind[i], m.tint[i]);
-                int level = 0; while (level < LEVELS - 1 && dist > Reach[level] * Sight.Detail) level++;
-                _at[k * LEVELS + level].Add(pose); _tint[k * LEVELS + level].Add(tint); if (level < 3) _shadeAt[k].Add(pose);
+                int level = _level[i] = Level(_level[i], dist / Sight.Detail);
+                _at[k * LEVELS + level].Add(pose); _tint[k * LEVELS + level].Add(tint); _shadeAt[k].Add(pose);
             }
             for (int k = 0; k < _at.Length; k++) Send(_paint, _mesh[k], _at[k], _tint[k]);
             for (int k = 0; k < 5; k++) Send(_shade, _under[k], _shadeAt[k], null);

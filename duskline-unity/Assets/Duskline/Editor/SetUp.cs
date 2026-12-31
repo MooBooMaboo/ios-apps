@@ -108,6 +108,7 @@ namespace Duskline.Setup
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion = (AndroidSdkVersions)29;
+            PlayerSettings.Android.forceInternetPermission = Link.READY;                  // playing together on one Wi-Fi
             PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.GameActivity;
         }
 

@@ -31,7 +31,7 @@ namespace Duskline
             public float yaw, fromYaw, toYaw, step = 1f, plant, pitch;
             public Vector3 ankle; public Basis turn = Basis.Identity;        // as drawn, rig space
             public bool wall, fresh = true;
-        }
+         public float low; }
 
         public readonly Transform root;
         public float scale = 1f;
@@ -47,8 +47,8 @@ namespace Duskline
         readonly Foot[] _feet = { new Foot(), new Foot() };
         readonly int[,] _limb = new int[2, 9];               // arm_h arm thigh_h thigh shin_h shin foot_h foot toe
         readonly int _hips, _spine, _chest, _neck, _head;
-        Vector3 _hang = G.Down, _hangV, _accel, _was, _drift;
-        float _phase, _gait, _slide, _time, _land, _landV, _lead = 1f, _curl, _curlV, _bob;
+        Vector3 _hang = G.Down, _hangV, _accel, _was, _drift, _pace; float _go;
+        float _phase, _gait, _slide, _time, _land, _landV, _lead = 1f, _curl, _curlV, _bob; float _duck, _calmT;
         bool _taut, _ground = true, _fresh = true;
 
         public BodyView(Transform frame)
@@ -110,7 +110,7 @@ namespace Duskline
         /// Somersault: gather, tuck, one leg whips out ahead of the other, then both shoot open to land.
         Leg FlipPose(Flip f, int k)
         {
-            float t = f.t; bool side = f.kind == FlipKind.Left || f.kind == FlipKind.Right;
+            float t = f.pose; bool side = f.kind == FlipKind.Left || f.kind == FlipKind.Right;
             Leg[] mid = side ? STRADDLE : f.kind == FlipKind.Back ? SPLIT_BACK : WHIP_FRONT;
             // On a side flip the leg on the far side goes first.
             float tuck = G.Smooth(0f, 0.20f, t + (k == 0 ? 0.03f : 0f)), whip = G.Smooth(0.34f + 0.05f * k, 0.52f + 0.05f * k, t), open = G.Smooth(0.68f + 0.04f * k, 0.84f + 0.04f * k, t);
@@ -142,6 +142,7 @@ namespace Duskline
                 float kick = Mathf.Sin(_time * 6.4f + k * Mathf.PI) * 0.16f * G.Smooth(-4f, -14f, vy);
                 p = new Leg(p.a + kick, p.b, p.c + kick * 0.8f, p.d);
             }
+            p = Leg.Mix(p, OPEN[k], Mathf.Max(sw.dive, sw.glide));
             // The street is coming up: feet first.
             return Leg.Mix(p, REACH[k], G.Smooth(0.55f, 0.18f, ttg));
         }
@@ -161,7 +162,7 @@ namespace Duskline
             if (_fresh) { _was = head.o; _drift = Vector3.zero; }
             Vector3 stepIn = (head.o - _was) / Mathf.Max(dt, 1e-3f); stepIn.y = 0f; _was = head.o;     // walking about the room counts too
             _drift += (G.Limit(stepIn, 3f) - _drift) * G.Ease(dt, 8f);
-            Vector3 going = rel + _drift; float speed = G.Len(going);
+            Vector3 going = rel + _drift * G.Smooth(0.5f, 1.5f, G.Len(rel)); float speed = G.Len(going);          // on the spot you lean and step, you do not run
 
             // Hips follow the head, lazily when you stand still.
             float want = Facing(head.b), off = Diff(yaw, want);
@@ -177,7 +178,7 @@ namespace Duskline
             // Landing: knees soak it up and come back.
             if (sw.grounded && !_ground) { _land = Mathf.Clamp(_landV * 0.030f, 0f, 0.55f); _feet[0].fresh = _feet[1].fresh = true; stepped = Mathf.Clamp01(_landV / 14f); }
             _ground = sw.grounded; _landV = Mathf.Max(0f, -sw.vel.y);
-            _land *= Mathf.Exp(-dt * 5.5f);
+            _land *= Mathf.Exp(-dt * 5.5f); _calmT = speed + G.Len(_drift) > 0.15f ? 0f : _calmT + dt;
 
             Torso(dt, sw, head, stand, face, fwd, speed, going, hands, flip);
             Legs(dt, sw, face, fwd, going, speed, flip);
@@ -187,7 +188,7 @@ namespace Duskline
 
         void Torso(float dt, Swinger sw, in Xform head, float stand, in Basis face, Vector3 fwd, float speed, Vector3 going, HandView[] hands, Flip flip)
         {
-            float s = scale;
+            float s = scale; _duck = Mathf.Clamp01((stand - head.o.y) / 0.6f);
             // Which way "down" feels: along the line while you swing, trailing behind you in free flight.
             Vector3 felt;
             if (sw.grounded)
@@ -195,10 +196,17 @@ namespace Duskline
                 float duck = Mathf.Max(0f, stand - head.o.y), run = Mathf.Clamp01(speed / 8f);
                 float lean = Mathf.Min(duck * 1.25f, 1.0f) + run * 0.16f * (G.Dot(going, fwd) >= 0f ? 1f : -0.5f) + _land * 0.5f - _slide * 0.30f;
                 felt = G.Up * -Mathf.Cos(lean) - fwd * Mathf.Sin(lean);
+                if (!_feet[0].fresh && !_feet[1].fresh) { Vector3 over = head.o + head.b * ((SKULL - EYE) * s) + face * ((PELVIS - SKULL) * s) + fwd * (0.02f * s) + face.z * (firstPerson ? 0.085f * G.Smooth(0.15f, 0.95f, head.b.z.y) * s : 0f), off = (_feet[0].at + _feet[1].at) * 0.5f - Rig(sw) - over; off.y = 0f; felt += G.Limit(off, 0.35f) * ((1f - _gait) * (1f - _slide)); }          // lean out and your hips stay over your feet
             }
             else if (sw.Holding) felt = G.Norm(G.Down + Wall(sw) * -0.10f);
+            else if (sw.wallRun != Vector3.zero) felt = G.Norm(G.Down - sw.wallRun * 0.62f);      // feet on the wall, head away from it
             else if (_taut) felt = G.Norm(G.Down * T.GRAVITY - _accel);
-            else felt = G.Norm(G.Down * 9f - V(sw.vel.x, 0, sw.vel.z) * 0.20f);
+            else
+            {
+                felt = G.Norm(G.Down * 9f - V(sw.vel.x, 0, sw.vel.z) * 0.20f);
+                // Diving and gliding you lie on the air: legs stream out behind.
+                float lie = Mathf.Max(sw.dive, sw.glide * 0.85f); if (lie > 0f) felt = G.Norm(Vector3.Lerp(felt, G.Down * 0.46f - (speed > 2f ? going / speed : fwd) * 0.9f, lie));
+            }
             if (felt.y > -0.42f) { felt.y = 0f; felt = G.Norm(felt) * 0.9f; felt.y = -0.42f; felt = G.Norm(felt); }
             // Legs and hips are a pendulum of their own: they arrive late and swing through.
             float w = sw.grounded ? 14f : 8.5f, z = sw.grounded ? 1f : 0.42f;
@@ -207,7 +215,7 @@ namespace Duskline
             if (_fresh) { _hang = felt; _hangV = Vector3.zero; }
 
             // Curl up for flips and vaults.
-            float curl = flip.on ? G.Smooth(0f, 0.2f, flip.t) * (1f - G.Smooth(0.62f, 0.85f, flip.t)) * (flip.kind == FlipKind.Front ? 0.95f : flip.kind == FlipKind.Back ? 0.15f : 0.25f) - (flip.kind == FlipKind.Back ? 0.45f * G.Smooth(0.25f, 0.5f, flip.t) * (1f - G.Smooth(0.7f, 0.9f, flip.t)) : 0f)
+            float curl = flip.on ? G.Smooth(0f, 0.2f, flip.pose) * (1f - G.Smooth(0.62f, 0.85f, flip.pose)) * (flip.kind == FlipKind.Front ? 0.95f : flip.kind == FlipKind.Back ? 0.15f : 0.25f) - (flip.kind == FlipKind.Back ? 0.45f * G.Smooth(0.25f, 0.5f, flip.pose) * (1f - G.Smooth(0.7f, 0.9f, flip.pose)) : 0f)
                 : sw.vaulting > 0f ? 0.7f : 0f;
             _curlV += ((curl - _curl) * 400f - _curlV * 30f) * dt; _curl += _curlV * dt;
 
@@ -257,7 +265,7 @@ namespace Duskline
 
         // ---- arms --------------------------------------------------------------------------------------------------
 
-        void Arms(float dt, HandView[] hands)
+        public void Arms(float dt, HandView[] hands)
         {
             for (int i = 0; i < 2; i++)
             {
@@ -271,7 +279,7 @@ namespace Duskline
                 Quaternion rest = chest.Quat(); Vector3 was = chest * Side(ARM, m);
                 var arm = new Basis(G.Arc(was, dir) * rest);
                 Vector3 at = end - dir * (HandView.UPPER * scale), slack = at - sh;
-                at = sh + G.Limit(slack, 0.10f);
+                at = sh + G.Limit(slack, _mask.activeSelf ? 0.10f : 0.26f);          // from inside you see the elbow, not the shoulder: that joint has to hold
                 Put(_limb[i, 1], arm, at);
                 Put(_limb[i, 0], Basis.Slerp(chest, arm, 0.5f), Vector3.Lerp(shoulder[i], at, 0.5f));
             }
@@ -283,10 +291,13 @@ namespace Duskline
         static Vector3 Wall(Swinger sw)
         {
             Vector3 n = Vector3.zero;
+            if (sw.wallRun != Vector3.zero) return sw.wallRun;
             for (int i = 0; i < 2; i++) if (sw.grabbing[i]) n += V(sw.grabN[i].x, 0, sw.grabN[i].z);
             return G.Norm(n);
         }
 
+        /// How far the picture still is from where you really stand, after a step up or down.
+        public float rise; Vector3 Rig(Swinger sw) => sw.pos + G.Up * rise;
         float FloorAt(Swinger sw, Vector3 rel)
         {
             Vector3 p = sw.pos + V(rel.x, 0.45f, rel.z);
@@ -297,13 +308,13 @@ namespace Duskline
         void Legs(float dt, Swinger sw, in Basis face, Vector3 fwd, Vector3 going, float speed, Flip flip)
         {
             float s = scale, thigh = G.Dist(HIP, KNEE) * s, shin = G.Dist(KNEE, ANKLE) * s;
-            bool climb = sw.Holding; Vector3 wn = climb ? Wall(sw) : Vector3.zero;
-            float run = Mathf.Clamp01((speed - 1.4f) / 5.5f);
+            bool climb = sw.Holding || sw.wallRun != Vector3.zero; Vector3 wn = climb ? Wall(sw) : Vector3.zero;
+            _go = _fresh ? speed : _go + (speed - _go) * G.Ease(dt, 14f); float run = Mathf.Clamp01((_go - 1.4f) / 5.5f);
             bool sliding = sw.grounded && speed > T.RUN_SPEED * 1.12f;
             _slide += ((sliding ? 1f : 0f) - _slide) * G.Ease(dt, 10f);
             _gait += ((sw.grounded && !sliding && speed > 0.7f ? 1f : 0f) - _gait) * G.Ease(dt, 11f);
-            float beat = Mathf.Lerp(0.95f, 2.45f, run), duty = Mathf.Lerp(0.62f, 0.28f, run), reach = Mathf.Min(speed * duty / (2f * beat), 0.46f * s);
-            float before = _phase; if (sw.grounded) _phase = Mathf.Repeat(_phase + dt * beat * Mathf.Clamp01(speed / 0.9f), 1f);
+            float beat = Mathf.Lerp(0.95f, 2.45f, run), duty = Mathf.Lerp(0.62f, 0.28f, run), reach = Mathf.Min(_go * duty / (2f * beat), 0.46f * s);
+            float before = _phase; if (sw.grounded || sw.wallRun != Vector3.zero) _phase = Mathf.Repeat(_phase + dt * beat * Mathf.Clamp01(speed / 0.9f), 1f);
             Vector3 dir = speed > 0.05f ? going / speed : fwd;
 
             // Seconds until the ground, looking along the way you fall.
@@ -314,6 +325,7 @@ namespace Duskline
                 if (sw.world.Raycast(sw.pos + G.Up * 0.3f, v, d) && sw.world.hitN.y > 0.5f) ttg = sw.world.hitT / Mathf.Max(G.Len(sw.vel), 1f);
             }
 
+            _pace += (dir * reach - _pace) * G.Ease(dt, 14f);          // turn round and your stride turns with you, it does not jump
             for (int i = 0; i < 2; i++)
             {
                 Foot f = _feet[i]; float m = i == 1 ? 1f : -1f; int k = (m > 0f) == (_lead > 0f) ? 0 : 1;
@@ -338,27 +350,27 @@ namespace Duskline
                 if (sw.grounded)
                 {
                     want = 1f; f.wall = false;
-                    Ground(dt, sw, f, i, m, face, fwd, dir, going, speed, run, duty, reach, before, out Vector3 a, out Basis b, out toe);
+                    Ground(dt, sw, f, i, m, face, fwd, dir, going, speed, run, duty, before, out Vector3 a, out Basis b, out toe);
                     ankle = a; foot = b;
-                    pole = G.Norm(fwd + face.x * (0.14f * m) + G.Up * 0.15f);
+                    pole = G.Norm(fwd + face.x * ((0.14f + 0.95f * _duck) * m) + G.Up * 0.15f);      // knees out in a crouch
                 }
                 else if (climb && wn != Vector3.zero && OnWall(dt, sw, f, i, m, face, wn, out Vector3 a, out Basis b))
                 {
                     want = 1f; ankle = a; foot = b; toe = 0.35f;
-                    pole = G.Norm(wn * -0.35f + G.Up * 0.75f + face.x * (0.70f * m));
+                    pole = sw.wallRun != Vector3.zero ? G.Norm(Along(sw) + wn * 0.35f + G.Up * 0.15f) : G.Norm(wn * -0.35f + G.Up * 0.75f + face.x * (0.70f * m));          // running, a knee points where you go
                 }
                 else f.fresh = true;
-                f.plant += (want - f.plant) * G.Ease(dt, want > 0.5f ? 18f : 9f);
+                f.plant += (want - f.plant) * G.Ease(dt, want < 0.5f ? 9f : f.wall ? 10f : 26f);
                 if (_fresh) f.plant = want;
                 if (want < 0.5f) { ankle = f.ankle; foot = f.turn; } else { f.ankle = ankle; f.turn = foot; }
-                ankle = ankleAir + (ankle - ankleAir) * f.plant; foot = Basis.Slerp(fb, foot, f.plant); pole = G.Norm(tb.z * -(1f - f.plant) + pole * f.plant); toe *= f.plant;
+                float on = G.Smooth(0f, 1f, f.plant); ankle = ankleAir + (ankle - ankleAir) * on; foot = Basis.Slerp(fb, foot, on); pole = G.Norm(tb.z * -(1f - on) + pole * on); toe *= on;
 
                 // 3. Knee between hip and ankle.
-                Vector3 d = ankle - joint; float full = G.Len(d), l = Mathf.Clamp(full, 0.16f * s, (thigh + shin) * 0.9985f); Vector3 u = full > 1e-4f ? d / full : G.Down;
-                ankle = joint + u * l;
+                Vector3 d = ankle - joint; float full = G.Len(d), l = Mathf.Max(0.16f * s, G.Soft(full, (thigh + shin) * 0.9985f, 0.05f * s)), give = Mathf.Min(full, (thigh + shin) * 1.015f) / l; if (full < l) give = 1f; Vector3 u = full > 1e-4f ? d / full : G.Down;
+                ankle = joint + u * (l * give);          // the sole stays where it is, the leg gives by a hair
                 float along = (thigh * thigh - shin * shin + l * l) / (2f * l);
                 Vector3 side = pole - u * G.Dot(pole, u); side = G.Len(side) > 1e-3f ? G.Norm(side) : fwd;
-                Vector3 knee = joint + u * along + side * Mathf.Sqrt(Mathf.Max(thigh * thigh - along * along, 0f));
+                Vector3 knee = joint + u * (along * give) + side * Mathf.Sqrt(Mathf.Max(thigh * thigh - along * along, 0f));
                 Basis tq = Aim(knee - joint, side) * Aim(Side(KNEE, m) - Side(HIP, m), G.Forward).Inverse(), sq = Aim(ankle - knee, side) * Aim(Side(ANKLE, m) - Side(KNEE, m), G.Forward).Inverse();
                 Put(_limb[i, 2], Basis.Slerp(pelvis, tq, 0.5f), joint); Put(_limb[i, 3], tq, joint);
                 Put(_limb[i, 4], Basis.Slerp(tq, sq, 0.5f), knee); Put(_limb[i, 5], sq, knee);
@@ -374,37 +386,43 @@ namespace Duskline
             return new Basis(G.Cross(y, z), y, z);
         }
 
-        void Ground(float dt, Swinger sw, Foot f, int i, float m, in Basis face, Vector3 fwd, Vector3 dir, Vector3 going, float speed, float run, float duty, float reach, float before, out Vector3 ankle, out Basis foot, out float toe)
+        /// A foot on its way forward, -1 to 1: it leaves the ground, and meets it again, going back with it.
+        static float Swing(float q, float duty) { float with = 2f * (1f - duty) / duty, back = 1f - q; return q * q * (3f - 2f * q) * 2f - 1f - with * (0.6f * q * back * back - 0.35f * q * q * back); }
+        static Vector3 Along(Swinger sw) => G.Norm(V(sw.vel.x, 0, sw.vel.z));
+
+        void Ground(float dt, Swinger sw, Foot f, int i, float m, in Basis face, Vector3 fwd, Vector3 dir, Vector3 going, float speed, float run, float duty, float before, out Vector3 ankle, out Basis foot, out float toe)
         {
             float s = scale;
             var under = V(hips.x, 0, hips.z);
             // Standing: feet stay where they are until they are out of place, then one steps.
-            Vector3 home = under + face.x * (0.105f * m * s) + fwd * (0.02f - 0.035f * m) * s; float homeYaw = yaw - 0.12f * m;
-            Vector3 homeW = sw.pos + home; homeW.y = FloorAt(sw, home);
+            Vector3 home = under + face.x * ((sw.perch != null ? 0.05f : 0.105f + 0.07f * _duck) * m * s) + fwd * (0.02f - (sw.perch != null ? 0.14f : 0.035f) * m) * s; float homeYaw = yaw - 0.12f * m;
+            Vector3 homeW = Rig(sw) + home; homeW.y = FloorAt(sw, home);
             if (f.fresh) { f.at = homeW; f.yaw = homeYaw; f.step = 1f; f.fresh = false; f.n = G.Up; }
+            if (_gait < 0.01f) f.low = homeW.y;
             f.at += sw.groundVel * dt; f.from += sw.groundVel * dt; f.to += sw.groundVel * dt;
             Foot other = _feet[1 - i];
             if (f.step >= 1f && other.step >= 0.65f && _gait < 0.5f && _slide < 0.5f)
             {
                 Vector3 e = homeW - f.at;
-                if (G.Flat(e) > 0.15f * s || Mathf.Abs(e.y) > 0.05f || Mathf.Abs(Diff(f.yaw, homeYaw)) > 0.5f)
+                if (G.Flat(e) > (_calmT > 0.5f ? 0.05f : 0.15f) * s || Mathf.Abs(e.y) > 0.05f || Mathf.Abs(Diff(f.yaw, homeYaw)) > 0.5f)
                 {
                     f.from = f.at; f.fromYaw = f.yaw; f.step = 0f;
-                    f.to = homeW + G.Limit(going, 2f) * 0.10f; f.toYaw = homeYaw;
+                    f.toYaw = homeYaw; _calmT = 0f;
                 }
             }
             float lift = 0f, pitch = 0f;
             Vector3 still = f.at; float turn = f.yaw;
             if (f.step < 1f)
             {
-                f.step = Mathf.Min(1f, f.step + dt / 0.24f);
+                if (f.step < 0.5f) f.to = homeW + G.Limit(going + _drift, 2f) * 0.10f;
+                f.step = Mathf.Min(1f, f.step + dt / 0.24f); float bell = Mathf.Sin(f.step * Mathf.PI);
                 float q = G.Smooth(0f, 1f, f.step);
                 still = f.from + (f.to - f.from) * q; turn = f.fromYaw + Diff(f.fromYaw, f.toYaw) * q;
-                lift = Mathf.Sin(f.step * Mathf.PI) * 0.075f; pitch = Mathf.Sin(f.step * G.Tau) * -0.28f;
+                lift = bell * bell * 0.075f; pitch = Mathf.Sin(f.step * G.Tau) * bell * -0.32f;
                 f.at = still; f.yaw = turn;
                 if (f.step >= 1f) stepped = 0.25f;
             }
-            Vector3 p = still - sw.pos; toe = 0f;
+            Vector3 p = still - Rig(sw); toe = 0f;
 
             // Moving: a planted foot travels back exactly as fast as you go forwards, the other one swings through.
             if (_gait > 0.01f)
@@ -412,31 +430,31 @@ namespace Duskline
                 float ph = Mathf.Repeat(_phase + (i == 1 ? 0.5f : 0f), 1f), x, y, tilt, bend = 0f;
                 if (ph < duty)
                 {
-                    float q = ph / duty; x = reach * (1f - 2f * q); y = 0f;
+                    float q = ph / duty; x = 1f - 2f * q; y = 0f;
                     tilt = Mathf.Lerp(0.30f, 0.05f, run) * (1f - G.Smooth(0f, 0.25f, q)) - Mathf.Lerp(0.55f, 0.75f, run) * G.Smooth(0.55f, 1f, q);
                     bend = G.Smooth(0.55f, 1f, q) * Mathf.Lerp(0.5f, 0.7f, run);
                 }
                 else
                 {
-                    float q = (ph - duty) / (1f - duty); x = -reach * Mathf.Cos(q * Mathf.PI) - reach * 0.25f * Mathf.Sin(q * G.Tau) * run;
-                    float up = Mathf.Sin(Mathf.PI * Mathf.Pow(q, Mathf.Lerp(0.85f, 0.62f, run)));
+                    float q = (ph - duty) / (1f - duty); x = Swing(q, duty);
+                    float peak = Mathf.Lerp(0.5f, 0.38f, run), up = G.Smooth(0f, peak, q) * (1f - G.Smooth(peak, 1f, q)); bend = (1f - G.Smooth(0f, 0.3f, q)) * Mathf.Lerp(0.5f, 0.7f, run);
                     y = up * Mathf.Lerp(0.085f, 0.40f, run) * s;
                     tilt = -Mathf.Lerp(0.55f, 0.75f, run) * (1f - G.Smooth(0f, 0.35f, q)) - Mathf.Lerp(0f, 0.75f, run) * Mathf.Sin(Mathf.PI * Mathf.Clamp01(q * 1.6f)) + Mathf.Lerp(0.30f, 0.05f, run) * G.Smooth(0.7f, 1f, q);
                 }
                 float last = Mathf.Repeat(before + (i == 1 ? 0.5f : 0f), 1f);
                 if (last > 0.8f && ph < 0.2f && _gait > 0.6f) stepped = Mathf.Lerp(0.35f, 0.9f, run);
-                Vector3 g = under + face.x * (Mathf.Lerp(0.095f, 0.065f, run) * m * s) + dir * (x + 0.03f * run) + fwd * (0.02f * s);
-                g.y = FloorAt(sw, g) - sw.pos.y;
+                Vector3 g = under + face.x * (Mathf.Lerp(0.095f, 0.065f, run) * m * s) + _pace * x + dir * (0.03f * run) + fwd * (0.02f * s);
+                f.low += (FloorAt(sw, g) - f.low) * G.Ease(dt, 20f); g.y = f.low - Rig(sw).y;          // a foot goes over a kerb, not through it
                 p += (g - p) * _gait; lift = Mathf.Lerp(lift, y, _gait); pitch = Mathf.Lerp(pitch, tilt, _gait); toe = bend * _gait;
                 turn += Diff(turn, yaw - 0.06f * m) * _gait;
-                f.at = sw.pos + p; f.yaw = turn;                                        // stop here and this is where you stand
+                f.at = Rig(sw) + p; f.yaw = turn;                                        // stop here and this is where you stand
             }
             // Sliding out a fast landing: skater's stance, soles down.
             if (_slide > 0.01f)
             {
-                Vector3 g = under + dir * ((k(i) ? 0.40f : -0.20f) * s) + face.x * (0.13f * m * s); g.y = FloorAt(sw, g) - sw.pos.y;
+                Vector3 g = under + dir * ((k(i) ? 0.40f : -0.20f) * s) + face.x * (0.13f * m * s); g.y = FloorAt(sw, g) - Rig(sw).y;
                 p += (g - p) * _slide; lift *= 1f - _slide; pitch = Mathf.Lerp(pitch, k(i) ? 0.22f : -0.30f, _slide); toe = Mathf.Lerp(toe, k(i) ? 0f : 0.30f, _slide);
-                f.at = sw.pos + p;
+                f.at = Rig(sw) + p;
             }
             // Tilting pivots on the heel or the ball of the foot, whichever is down.
             foot = new Basis(G.Up, turn) * new Basis(G.Right, pitch);
@@ -444,6 +462,16 @@ namespace Duskline
             var level = new Basis(G.Up, turn);
             ankle = V(p.x, p.y + lift + SOLE * s, p.z) + level * (pivot * s) - foot * (pivot * s);
             bool k(int leg) => (leg == 1) == (_lead > 0f);
+        }
+
+        /// One foot pushes back along the wall while the other swings through. Returns how far it is off the wall.
+        float RunOnWall(Swinger sw, Foot f, int i, Vector3 home, Vector3 n)
+        {
+            Vector3 way = Along(sw); float u = Mathf.Repeat(_phase + i * 0.5f, 1f), w = Mathf.Clamp01((u - 0.34f) / 0.66f), up = Mathf.Sin(w * Mathf.PI); up *= up; bool down = u < 0.34f;
+            f.at = home + way * (0.44f * (down ? 1f - 2f * u / 0.34f : Swing(w, 0.34f)) * scale) + G.Up * ((down ? 0f : up * 0.16f) - 0.06f * scale);
+            if (down && f.step > 1.5f) stepped = 0.7f;
+            f.step = down ? 1f : 2f;                     // 2 = in the air, only to hear it land
+            return down ? 0f : up * 0.20f;
         }
 
         /// Climbing: the balls of your feet on the wall, stepping up one after the other.
@@ -457,9 +485,10 @@ namespace Duskline
             if (!sw.world.Raycast(home + n * 0.25f, n * -1f, 1.15f)) return false;
             home = home + n * 0.25f - n * sw.world.hitT;
             if (f.fresh || !f.wall) { f.at = home; f.step = 1f; f.fresh = false; f.wall = true; }
-            if (drag) f.at = home;
-            else if (f.step >= 1f && _feet[1 - i].step >= 0.7f && G.Dist(home, f.at) > 0.20f * s) { f.from = f.at; f.to = home + G.Limit(sw.vel, 3f) * 0.08f; f.step = 0f; }
             float off = 0f;
+            if (sw.wallRun != Vector3.zero) off = RunOnWall(sw, f, i, home, n);
+            else if (drag) f.at = home;
+            else if (f.step >= 1f && _feet[1 - i].step >= 0.7f && G.Dist(home, f.at) > 0.20f * s) { f.from = f.at; f.to = home + G.Limit(sw.vel, 3f) * 0.08f; f.step = 0f; }
             if (f.step < 1f)
             {
                 f.step = Mathf.Min(1f, f.step + dt / 0.20f);
@@ -467,7 +496,7 @@ namespace Duskline
                 if (f.step >= 1f) stepped = 0.35f;
             }
             // Toes up the wall, heel hanging back.
-            Vector3 toes = G.Norm(G.Up * 0.80f - n * 0.62f + right * (0.25f * m)), y = G.Norm(n * 0.80f + G.Up * 0.62f); y = G.Norm(y - toes * G.Dot(y, toes));
+            Vector3 toes = G.Norm(G.Up * 0.80f - n * 0.62f + right * (0.25f * m)); if (sw.wallRun != Vector3.zero) toes = G.Norm(Along(sw) + G.Up * 0.35f - n * 0.25f); Vector3 y = G.Norm(n * 0.80f + G.Up * 0.62f); y = G.Norm(y - toes * G.Dot(y, toes));
             foot = new Basis(G.Cross(y, toes * -1f), y, toes * -1f);
             Vector3 ball = (Side(BALL, m) - Side(ANKLE, m)) * s;
             ankle = f.at - sw.pos + n * (off + 0.035f * s) - foot * ball;
